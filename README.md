@@ -6,7 +6,7 @@ This project (PPE, ECE ING4) analyzes and evaluates basketball rebounds using da
 
 The project has two components:
 - **Virtual court + rebound value algorithm** (`terrain_virtuel/`): players are positioned by hand on a virtual half court, the user picks the rebounder, and the algorithm computes a rebound value between 0.7 (easy) and 1.3 (heavily contested). This part is functional.
-- **Video analysis** (`analyse_video/`): a YOLO-based pipeline that detects players, ball, court and basket in real footage, tracks possession, and detects shots and rebounds. This part is **in development**: positions are still in image pixels and are not yet converted to court meters, so its output is not yet fed into the rebound algorithm.
+- **Video analysis** (`analyse_video/`): a YOLO-based pipeline that detects players, ball, court and basket in real footage, tracks possession, detects shots and rebounds, places the players in court meters and computes **the value of each rebound with the same algorithm**. This part is **in development**: players are not identified yet, so their height and rebounding stats are league averages (see the limitations below).
 
 ## Project structure
 
@@ -25,17 +25,19 @@ PPE-TrueStats/
 │   ├── detection/            YOLO perception: players, ball, court keypoints, basket
 │   ├── equipes/              Team assignment by jersey color (works for any game)
 │   ├── evenements/           Game logic (numpy only): possession, passes, interceptions, rebounds
+│   ├── geometrie/            Court keypoints -> homography -> positions in meters, rebound value
+│   ├── tableau/              Score and game clock read on the broadcast scoreboard (OCR)
 │   ├── affichage/            OpenCV drawing of the annotated output video
 │   ├── utils/                Bounding boxes, video I/O, pickle caches
 │   └── models/               YOLO weights (*.pt, not versioned, see models/README.md)
-├── entrainement/             YOLO training scripts and notebooks
+├── entrainement/             YOLO training scripts and notebooks (kaggle/: GPU training of the 4 models)
 ├── experimentations/         Earlier prototypes (sigmoid formula, random forest)
 ├── data/
 │   ├── joueurs_nba.csv           300 NBA players (ID, team, name, height cm, rebounds/game)
 │   └── joueurs_celtics_bucks.csv 18 players used by the video identification model
 ├── tests/                    pytest suite
 ├── requirements.txt          Virtual court dependencies
-└── requirements-video.txt    Video analysis dependencies (YOLO, OpenCV…)
+└── requirements-video.txt    Video analysis dependencies (YOLO, OpenCV, OCR…)
 ```
 
 ## Installation
@@ -71,10 +73,13 @@ Put the YOLO weights in `analyse_video/models/` (see [its README](analyse_video/
 python -m analyse_video                         # analyse_video/input_videos/video9.mp4
 python -m analyse_video path/to/video.mp4 --sans-cache
 python -m analyse_video path/to/video.mp4 --equipes Bucks Celtics   # names: lighter jersey first
+python -m analyse_video --equipes Bucks Celtics --score 69 90 --temps 476   # game context given by hand
 ```
 
+The score and the time left only feed the rebound value (clutch bonus). By default they are **read on the broadcast scoreboard** at the moment of each rebound (see below). `--score` (team 1 then team 2) and `--temps` (seconds left in the game) override that reading. If the scoreboard cannot be read, the game is considered tied and not in its last minute.
+
 Any video can be given as input. Each video gets its own folders:
-- `analyse_video/output_videos/<video name>/`: the annotated video (same frame rate as the source), plus the shot and rebound frames;
+- `analyse_video/output_videos/<video name>/`: the annotated video (same frame rate as the source), the shot and rebound frames, `valeurs_rebonds.csv` (one row per rebound, same columns as the virtual court export) and, in `rebound_frames/`, a top view of each rebound (`vue_terrain_<frame>.png`);
 - `analyse_video/stubs/<video name>_<file size>/`: cached player/ball tracks and team assignments, reused on the next run of the same video. Use `--sans-cache` to recompute them.
 
 Players are split into two teams by **jersey color**, computed again for every video. A color is never tied to a team for good, so two different teams wearing red in two different games are not a problem. Team 1 is the team with the lighter jersey; `--equipes` gives the teams their names. The previous models trained on the Celtics vs Bucks game remain available with `--attribution modele`.
@@ -87,7 +92,7 @@ The basket position is detected on every frame (the camera can move). When sever
 3. the shot is made if the ball leaves the basket area through the bottom, in its middle (through the rim). Otherwise it is missed;
 4. the rebound is the first player to gain possession after a missed shot, within 5 s. It is offensive if the rebounder is on the shooter's team, defensive otherwise.
 
-The basket area is the detected basket box, widened by a margin proportional to its size plus one ball diameter. Durations are in seconds and converted with the video frame rate. On `video9.mp4` the rule finds the actual play: a missed shot by Milwaukee (frame 73) and a defensive rebound by Boston (frame 220).
+The basket area is the detected basket box, widened by a margin proportional to its size plus one ball diameter. Durations are in seconds and converted with the video frame rate. On `video9.mp4` the rule finds the actual play: a missed shot by Milwaukee (frame 71) and a defensive rebound by Boston (confirmed at frame 206, caught at frame 194), rated 1.083 (`--equipes Bucks Celtics`; the scoreboard reads 4th quarter, 7:53, Celtics 90 - Bucks 69).
 
 #### Current limitations on arbitrary videos
 
@@ -124,8 +129,30 @@ For the selected rebounder, `terrain_virtuel/situation.py` computes:
 
 `terrain_virtuel/calcul_rebond.py` then sums **difficulty** terms (close, taller or better opponents) and **ease** terms (nobody around, height or stats advantage, long rebound, numerical superiority), adds a **clutch** bonus for close games in the last minute, and clamps the result to [0.7, 1.3]. Offensive rebounds carry an extra structural difficulty (+0.07) and weigh opponents between 1 m and 2 m more heavily.
 
+### Rebound value from the video
+
+For each detected rebound (`analyse_video/geometrie/`):
+1. the moment the rebounder **catches** the ball is used (possession is only confirmed 13 frames later);
+2. the basket that was shot at is the one whose keypoints are seen during the action; keypoints of the other basket are ignored (the model sometimes mixes up their numbers);
+3. an **anchor** is a frame where at least 6 detected keypoints agree on a homography (image to court, RANSAC). The nearest anchors before and after the catch (within 3 s) are used: their homography is carried to the catch frames by **tracking the camera motion** (optical flow on the background, players and score banner excluded), because the court model often loses its keypoints when the camera zooms or pans during a rebound;
+4. the players' feet (bottom middle of their box) are projected onto the court on each frame within ±0.1 s of the catch; each player keeps his median position;
+5. positions are expressed in the virtual court frame (distance from the baseline of the basket that was shot at), the situation is built with `terrain_virtuel.situation.analyser_situation` and rated with `terrain_virtuel.calcul_rebond.valeur_rebond`.
+
+The 22 keypoints of the court model and their position on the court are listed in `analyse_video/geometrie/terrain.py`.
+
+**Limitations**: players are anonymous (track IDs), so every player gets the average height and rebounding average of `data/joueurs_nba.csv`: height and stats terms are neutral. Players out of the frame are missing. Court keypoints are approximate: on `video9.mp4`, positions are off by up to about 1 m on the far side of the court, which matters for the 1 m and 2 m radii, so check the top view. When the tracker swaps two players' IDs, the team of a player can be wrong, and teammates / opponents with it.
+
+### Score and time from the scoreboard
+
+`analyse_video/tableau/` reads the broadcast scoreboard with RapidOCR (`rapidocr_onnxruntime`, its OCR models ship with the package, nothing is downloaded). It does not depend on the TV channel's layout:
+1. the scoreboard is found by its **period + game clock** (`4TH 7:56`, `4th :05.6`, `Q4 12.2`, `OT 2:00`…); then only that horizontal band is read again;
+2. the two **scores** are the largest numbers on that line. Team records (`40-20`), the shot clock (`:06`, `4.4`) and fractions (`1/5`) are ignored. When a stat banner shows numbers almost as large (`15 OFFENSIVE REBOUNDS 7`), the two numbers on the same side of the clock are kept;
+3. it reads 5 frames within ±1 s of the catch and keeps the most frequent score, so an isolated OCR error does not count. The time left in the game is `(4 - period) × 12 min + clock` (in overtime: the clock);
+4. **which score belongs to which team**: if a name given with `--equipes` matches a team written on the scoreboard (`MIA`, `Heat`, `Miami`…), it is used. Otherwise, US broadcasts list the home team second, and the home team usually wears the light jersey (team 1). This was true on our three broadcasts. If it is not, give `--score`.
+
+`valeurs_rebonds.csv` gives the score and time used for each rebound and where they come from (`Source_Score`, `Source_Temps`). Tested on our 5 videos (3 layouts): the time is read on every frame; a score with a single digit is sometimes missed (the value then uses a tied game), and no wrong score was read.
+
 ## Roadmap
 
-1. Map image coordinates to court meters, using a homography from the detected court keypoints.
-2. At each detected rebound, build the situation (players' positions in meters) automatically.
-3. Feed it to the rebound value algorithm, so a real game can be rated from its video alone.
+1. Identify players (jersey numbers) to use their real height and rebounding stats.
+2. Improve the court keypoint model (more annotated images from our own videos).

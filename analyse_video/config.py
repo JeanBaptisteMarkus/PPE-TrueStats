@@ -21,6 +21,7 @@ MODELE_IDENTITE_JOUEURS = DOSSIER_MODELES / "JoueurEquipe.pt"
 
 # --- Données ---------------------------------------------------------------
 FICHIER_JOUEURS = RACINE_PROJET / "data" / "joueurs_celtics_bucks.csv"
+FICHIER_JOUEURS_NBA = RACINE_PROJET / "data" / "joueurs_nba.csv"  # taille et rebonds moyens (valeur du rebond)
 
 # --- Paramètres de détection ------------------------------------------------
 SEUIL_CONFIANCE_TERRAIN = 0.2  # détection du terrain lui-même
