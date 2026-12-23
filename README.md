@@ -26,6 +26,7 @@ PPE-TrueStats/
 │   ├── equipes/              Team assignment by jersey color (works for any game)
 │   ├── evenements/           Game logic (numpy only): possession, passes, interceptions, rebounds
 │   ├── geometrie/            Court keypoints -> homography -> positions in meters, rebound value
+│   ├── tableau/              Score and game clock read on the broadcast scoreboard (OCR)
 │   ├── affichage/            OpenCV drawing of the annotated output video
 │   ├── utils/                Bounding boxes, video I/O, pickle caches
 │   └── models/               YOLO weights (*.pt, not versioned, see models/README.md)
@@ -36,7 +37,7 @@ PPE-TrueStats/
 │   └── joueurs_celtics_bucks.csv 18 players used by the video identification model
 ├── tests/                    pytest suite
 ├── requirements.txt          Virtual court dependencies
-└── requirements-video.txt    Video analysis dependencies (YOLO, OpenCV…)
+└── requirements-video.txt    Video analysis dependencies (YOLO, OpenCV, OCR…)
 ```
 
 ## Installation
@@ -72,10 +73,10 @@ Put the YOLO weights in `analyse_video/models/` (see [its README](analyse_video/
 python -m analyse_video                         # analyse_video/input_videos/video9.mp4
 python -m analyse_video path/to/video.mp4 --sans-cache
 python -m analyse_video path/to/video.mp4 --equipes Bucks Celtics   # names: lighter jersey first
-python -m analyse_video --equipes Bucks Celtics --score 69 90 --temps 476   # game context for the rebound value
+python -m analyse_video --equipes Bucks Celtics --score 69 90 --temps 476   # game context given by hand
 ```
 
-`--score` (team 1 then team 2) and `--temps` (seconds left in the game) only feed the rebound value (clutch bonus). Without them, the game is considered tied and not in its last minute.
+The score and the time left only feed the rebound value (clutch bonus). By default they are **read on the broadcast scoreboard** at the moment of each rebound (see below). `--score` (team 1 then team 2) and `--temps` (seconds left in the game) override that reading. If the scoreboard cannot be read, the game is considered tied and not in its last minute.
 
 Any video can be given as input. Each video gets its own folders:
 - `analyse_video/output_videos/<video name>/`: the annotated video (same frame rate as the source), the shot and rebound frames, `valeurs_rebonds.csv` (one row per rebound, same columns as the virtual court export) and, in `rebound_frames/`, a top view of each rebound (`vue_terrain_<frame>.png`);
@@ -91,7 +92,7 @@ The basket position is detected on every frame (the camera can move). When sever
 3. the shot is made if the ball leaves the basket area through the bottom, in its middle (through the rim). Otherwise it is missed;
 4. the rebound is the first player to gain possession after a missed shot, within 5 s. It is offensive if the rebounder is on the shooter's team, defensive otherwise.
 
-The basket area is the detected basket box, widened by a margin proportional to its size plus one ball diameter. Durations are in seconds and converted with the video frame rate. On `video9.mp4` the rule finds the actual play: a missed shot by Milwaukee (frame 71) and a defensive rebound by Boston (confirmed at frame 206, caught at frame 194), rated 1.083 (`--equipes Bucks Celtics --score 69 90 --temps 476`).
+The basket area is the detected basket box, widened by a margin proportional to its size plus one ball diameter. Durations are in seconds and converted with the video frame rate. On `video9.mp4` the rule finds the actual play: a missed shot by Milwaukee (frame 71) and a defensive rebound by Boston (confirmed at frame 206, caught at frame 194), rated 1.083 (`--equipes Bucks Celtics`; the scoreboard reads 4th quarter, 7:53, Celtics 90 - Bucks 69).
 
 #### Current limitations on arbitrary videos
 
@@ -141,8 +142,17 @@ The 22 keypoints of the court model and their position on the court are listed i
 
 **Limitations**: players are anonymous (track IDs), so every player gets the average height and rebounding average of `data/joueurs_nba.csv`: height and stats terms are neutral. Players out of the frame are missing. Court keypoints are approximate: on `video9.mp4`, positions are off by up to about 1 m on the far side of the court, which matters for the 1 m and 2 m radii, so check the top view. When the tracker swaps two players' IDs, the team of a player can be wrong, and teammates / opponents with it.
 
+### Score and time from the scoreboard
+
+`analyse_video/tableau/` reads the broadcast scoreboard with RapidOCR (`rapidocr_onnxruntime`, its OCR models ship with the package, nothing is downloaded). It does not depend on the TV channel's layout:
+1. the scoreboard is found by its **period + game clock** (`4TH 7:56`, `4th :05.6`, `Q4 12.2`, `OT 2:00`…); then only that horizontal band is read again;
+2. the two **scores** are the largest numbers on that line. Team records (`40-20`), the shot clock (`:06`, `4.4`) and fractions (`1/5`) are ignored. When a stat banner shows numbers almost as large (`15 OFFENSIVE REBOUNDS 7`), the two numbers on the same side of the clock are kept;
+3. it reads 5 frames within ±1 s of the catch and keeps the most frequent score, so an isolated OCR error does not count. The time left in the game is `(4 - period) × 12 min + clock` (in overtime: the clock);
+4. **which score belongs to which team**: if a name given with `--equipes` matches a team written on the scoreboard (`MIA`, `Heat`, `Miami`…), it is used. Otherwise, US broadcasts list the home team second, and the home team usually wears the light jersey (team 1). This was true on our three broadcasts. If it is not, give `--score`.
+
+`valeurs_rebonds.csv` gives the score and time used for each rebound and where they come from (`Source_Score`, `Source_Temps`). Tested on our 5 videos (3 layouts): the time is read on every frame; a score with a single digit is sometimes missed (the value then uses a tied game), and no wrong score was read.
+
 ## Roadmap
 
 1. Identify players (jersey numbers) to use their real height and rebounding stats.
-2. Read the score and game clock from the scoreboard instead of `--score` / `--temps`.
-3. Improve the court keypoint model (more annotated images from our own videos).
+2. Improve the court keypoint model (more annotated images from our own videos).

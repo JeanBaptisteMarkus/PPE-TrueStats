@@ -121,6 +121,11 @@ def positions_terrain(frames, player_tracks, court_keypoints, panier_a_droite, f
     return sur_terrain, sorted(ancres)
 
 
+def frame_prise(rebond, decalage_possession):
+    """Frame où le rebondeur prend le ballon (la possession est confirmée `decalage_possession` frames après)."""
+    return max(0, rebond.frame - decalage_possession)
+
+
 def equipe_majoritaire(frames, player_assignment, joueur):
     equipes = [player_assignment[f].get(joueur) for f in frames]
     equipes = [e for e in equipes if e in (1, 2)]
@@ -137,7 +142,7 @@ def evaluer_rebond(rebond, player_tracks, court_keypoints, player_assignment, fp
     - camera : SuiviCamera pour propager l'homographie quand les repères manquent (conseillé).
     """
     n = len(player_tracks)
-    prise = max(0, rebond.frame - decalage_possession)
+    prise = frame_prise(rebond, decalage_possession)
     demi = max(1, round(FENETRE_S * fps))
     frames = range(max(0, prise - demi), min(n, prise + demi + 1))
     resultat = ValeurRebond(rebond=rebond, frame_prise=prise)

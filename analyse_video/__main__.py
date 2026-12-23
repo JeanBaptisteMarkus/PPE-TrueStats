@@ -6,7 +6,7 @@
 3. attribution des équipes / identités, possession, passes, interceptions ;
 4. détection des tirs (réussis / ratés) puis des rebonds offensifs / défensifs ;
 5. valeur de chaque rebond : joueurs placés en mètres par homographie sur les repères du
-   terrain, puis fonction du terrain virtuel ;
+   terrain, score et temps restant lus sur le tableau de score, puis fonction du terrain virtuel ;
 6. export des frames de tir / rebond, des valeurs (CSV + vue de dessus) et de la vidéo annotée.
 
 Les résultats vont dans output_videos/<nom de la vidéo>/ et le cache des
@@ -32,8 +32,9 @@ from .affichage import (
 from .affichage.vue_terrain import dessiner_vue_rebond
 from .detection import BallTracker, BasketDetector, CourtKeypointDetector, PlayerTracker, TeamAssigner
 from .equipes import EquipesParCouleur
-from .geometrie import SuiviCamera, evaluer_rebond, moyennes_joueurs
+from .geometrie import SuiviCamera, evaluer_rebond, frame_prise, moyennes_joueurs
 from .evenements import BallAcquisitionDetector, DetecteurTirs, PassAndInterceptionDetector, paniers_par_frame
+from .tableau import LecteurTableau, scores_par_equipe
 from .utils.video_utils import lire_fps, read_video, save_video
 from terrain_virtuel.export import ligne_export
 
@@ -82,6 +83,48 @@ def enregistrer_frames(video_frames, indices, dossier, prefixe):
         cv2.imwrite(os.path.join(dossier, f"{prefixe}_{idx:04d}.jpg"), video_frames[idx])
 
 
+def lecteur_de_tableau():
+    try:
+        return LecteurTableau()
+    except ImportError:
+        print("⚠️ rapidocr_onnxruntime n'est pas installé (pip install -r requirements-video.txt) : "
+              "tableau de score non lu.")
+        return None
+
+
+def contexte_du_rebond(lecteur, video_frames, prise, fps, noms_equipes, score, temps_restant):
+    """(score, temps restant, source du score, source du temps) au moment de la prise du ballon.
+
+    --score / --temps priment ; sinon on lit le tableau de score autour de la prise ; sinon
+    valeurs par défaut de evaluer_rebond (égalité, hors fin de match).
+    """
+    source_score = "--score" if score is not None else "défaut (égalité)"
+    source_temps = "--temps" if temps_restant is not None else "défaut (hors fin de match)"
+    if lecteur is None:
+        return score, temps_restant, source_score, source_temps
+    lu = lecteur.lire_autour(video_frames, prise, fps)
+    if lu is None:
+        print(f"  📺 Tableau de score non trouvé autour de la frame {prise}")
+        return score, temps_restant, source_score, source_temps
+    lecture, accord, nb_lues = lu
+    minutes, secondes = divmod(lecture.chrono, 60)
+    chrono = f"{int(minutes)}:{int(secondes):02d}" if minutes else f"{secondes:.1f} s"
+    texte = f"période {lecture.periode}, {chrono}"
+    if temps_restant is None:
+        temps_restant, source_temps = lecture.temps_restant, "tableau"
+    par_equipe = scores_par_equipe(lecture, noms_equipes)
+    if par_equipe is None:
+        texte += ", scores illisibles"
+    else:
+        (points_1, points_2), methode = par_equipe
+        texte += (f", affiché {lecture.scores[0]} - {lecture.scores[1]} -> {noms_equipes[0]} {points_1}, "
+                  f"{noms_equipes[1]} {points_2} ({methode}, {accord}/{nb_lues} frames)")
+        if score is None:
+            score, source_score = (points_1, points_2), f"tableau ({methode})"
+    print(f"  📺 Tableau autour de la frame {prise} : {texte}")
+    return score, temps_restant, source_score, source_temps
+
+
 def valeurs_des_rebonds(rebonds, video_frames, player_tracks, court_keypoints, player_assignment, fps,
                         decalage_possession, noms_equipes, output_dir, score=None, temps_restant=None):
     """Valeur de chaque rebond (fonction du terrain virtuel) : terminal, CSV et vue de dessus."""
@@ -92,15 +135,19 @@ def valeurs_des_rebonds(rebonds, video_frames, player_tracks, court_keypoints, p
         ancienne.unlink()
 
     camera = SuiviCamera(video_frames, player_tracks)
+    lecteur = lecteur_de_tableau() if rebonds and (score is None or temps_restant is None) else None
     lignes, resultats = [], []
     for rebond in rebonds:
+        score_r, temps_r, source_score, source_temps = contexte_du_rebond(
+            lecteur, video_frames, frame_prise(rebond, decalage_possession), fps, noms_equipes, score, temps_restant)
         r = evaluer_rebond(rebond, player_tracks, court_keypoints, player_assignment, fps, decalage_possession,
-                           taille, rebonds_moyens, score=score, temps_restant=temps_restant, camera=camera)
+                           taille, rebonds_moyens, score=score_r, temps_restant=temps_r, camera=camera)
         resultats.append(r)
         ligne = {"Frame_Rebond": rebond.frame, "Frame_Prise": r.frame_prise, "Joueur_Suivi": rebond.joueur,
                  "Equipe": noms_equipes[rebond.equipe - 1] if rebond.equipe in (1, 2) else "",
                  "Joueurs_Places": len(r.positions), "Frames_Ancres": " ".join(map(str, r.ancres)),
-                 "Remarque": r.remarque}
+                 "Score_Equipe_1": score_r[0] if score_r else "", "Score_Equipe_2": score_r[1] if score_r else "",
+                 "Source_Score": source_score, "Source_Temps": source_temps, "Remarque": r.remarque}
         if r.valeur is None:
             print(f"  ⚠️ Rebond frame {rebond.frame} : valeur non calculée ({r.remarque})")
         else:
@@ -289,11 +336,12 @@ def parse_args():
                         help="noms des équipes : avec --attribution couleur, l'équipe 1 est celle "
                              "au maillot le plus clair")
     parser.add_argument("--score", nargs=2, type=int, metavar=("POINTS_1", "POINTS_2"),
-                        help="score au moment de l'action, équipe 1 puis équipe 2 (défaut : égalité) ; "
-                             "sert à la valeur du rebond (bonus de fin de match serré)")
+                        help="score au moment de l'action, équipe 1 puis équipe 2 (défaut : lu sur le tableau "
+                             "de score de la vidéo, sinon égalité) ; sert à la valeur du rebond (bonus de fin "
+                             "de match serré)")
     parser.add_argument("--temps", type=int, metavar="SECONDES",
-                        help="secondes restantes dans le match au moment de l'action "
-                             "(défaut : hors fin de match)")
+                        help="secondes restantes dans le match au moment de l'action (défaut : lu sur le "
+                             "tableau de score, sinon hors fin de match)")
     parser.add_argument("--sans-cache", action="store_true",
                         help="recalcule les détections au lieu de relire les stubs pickle")
     return parser.parse_args()
