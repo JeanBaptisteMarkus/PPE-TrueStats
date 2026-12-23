@@ -13,4 +13,6 @@ Les poids (`*.pt`) ne sont pas versionnés (ils sont trop lourds pour git). Plac
 
 Par défaut, les équipes sont attribuées par la couleur des maillots (`equipes/`), sans modèle : seuls les quatre premiers fichiers sont nécessaires.
 
-Les scripts et notebooks pour (ré)entraîner ces modèles sont dans [`entrainement/`](../../entrainement/).
+Pour (ré)entraîner les quatre premiers sur GPU, utilisez les scripts Kaggle de
+[`entrainement/kaggle/`](../../entrainement/kaggle/) : ils produisent directement ces fichiers.
+Les autres scripts et notebooks sont dans [`entrainement/`](../../entrainement/).

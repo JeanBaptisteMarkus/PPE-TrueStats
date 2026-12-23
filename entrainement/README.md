@@ -1,5 +1,8 @@
 # Entraînement des modèles YOLO
 
+Pour entraîner sur GPU avec Kaggle, utilisez plutôt les scripts de [`kaggle/`](kaggle/) : ils
+produisent directement les quatre poids nécessaires à l'analyse vidéo.
+
 Les datasets ne sont pas versionnés sur `main` : ils sont sur la branche `dev_analyse_vidéo`
 (`basketball_analysis/Mk_panier`, `frames/`, `dataset/`) ou téléchargés via Roboflow.
 
