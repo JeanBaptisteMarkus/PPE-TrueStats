@@ -5,7 +5,9 @@
 2. suivi des joueurs et du ballon ;
 3. attribution des équipes / identités, possession, passes, interceptions ;
 4. détection des tirs (réussis / ratés) puis des rebonds offensifs / défensifs ;
-5. export des frames de tir / rebond et de la vidéo annotée.
+5. valeur de chaque rebond : joueurs placés en mètres par homographie sur les repères du
+   terrain, puis fonction du terrain virtuel ;
+6. export des frames de tir / rebond, des valeurs (CSV + vue de dessus) et de la vidéo annotée.
 
 Les résultats vont dans output_videos/<nom de la vidéo>/ et le cache des
 détections dans stubs/<nom de la vidéo>_<taille>/ : chaque vidéo a les siens.
@@ -16,6 +18,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pandas as pd
 
 from . import config
 from .affichage import (
@@ -26,46 +29,13 @@ from .affichage import (
     ReboundDrawer,
     TeamBallControlDrawer,
 )
+from .affichage.vue_terrain import dessiner_vue_rebond
 from .detection import BallTracker, BasketDetector, CourtKeypointDetector, PlayerTracker, TeamAssigner
 from .equipes import EquipesParCouleur
+from .geometrie import SuiviCamera, evaluer_rebond, moyennes_joueurs
 from .evenements import BallAcquisitionDetector, DetecteurTirs, PassAndInterceptionDetector, paniers_par_frame
 from .utils.video_utils import lire_fps, read_video, save_video
-
-
-def stabilize_keypoints(keypoints_list, alpha=0.3):
-    """Lisse les repères du terrain d'une frame à l'autre (moyenne exponentielle)."""
-    stabilized = []
-    last_kp = None
-
-    for frame_kp in keypoints_list:
-        if not frame_kp:
-            stabilized.append(frame_kp)
-            continue
-
-        if last_kp is None:
-            last_kp = frame_kp
-            stabilized.append(frame_kp)
-            continue
-
-        smooth_frame = []
-        for i, kp in enumerate(frame_kp):
-            if i < len(last_kp):
-                smoothed_x = alpha * kp['x'] + (1-alpha) * last_kp[i]['x']
-                smoothed_y = alpha * kp['y'] + (1-alpha) * last_kp[i]['y']
-                smoothed_conf = kp['confidence']
-                smooth_frame.append({
-                    'x': smoothed_x,
-                    'y': smoothed_y,
-                    'confidence': smoothed_conf,
-                    'name': kp['name'],
-                    'estimated': kp['estimated']
-                })
-            else:
-                smooth_frame.append(kp)
-        stabilized.append(smooth_frame)
-        last_kp = smooth_frame
-
-    return stabilized
+from terrain_virtuel.export import ligne_export
 
 
 def positions_ballon(ball_tracks):
@@ -112,7 +82,48 @@ def enregistrer_frames(video_frames, indices, dossier, prefixe):
         cv2.imwrite(os.path.join(dossier, f"{prefixe}_{idx:04d}.jpg"), video_frames[idx])
 
 
-def main(input_video_path=config.VIDEO_PAR_DEFAUT, utiliser_cache=True, attribution="couleur", noms_equipes=None):
+def valeurs_des_rebonds(rebonds, video_frames, player_tracks, court_keypoints, player_assignment, fps,
+                        decalage_possession, noms_equipes, output_dir, score=None, temps_restant=None):
+    """Valeur de chaque rebond (fonction du terrain virtuel) : terminal, CSV et vue de dessus."""
+    taille, rebonds_moyens = moyennes_joueurs(config.FICHIER_JOUEURS_NBA)
+    dossier_vues = Path(output_dir) / "rebound_frames"
+    dossier_vues.mkdir(parents=True, exist_ok=True)
+    for ancienne in dossier_vues.glob("vue_terrain_*.png"):
+        ancienne.unlink()
+
+    camera = SuiviCamera(video_frames, player_tracks)
+    lignes, resultats = [], []
+    for rebond in rebonds:
+        r = evaluer_rebond(rebond, player_tracks, court_keypoints, player_assignment, fps, decalage_possession,
+                           taille, rebonds_moyens, score=score, temps_restant=temps_restant, camera=camera)
+        resultats.append(r)
+        ligne = {"Frame_Rebond": rebond.frame, "Frame_Prise": r.frame_prise, "Joueur_Suivi": rebond.joueur,
+                 "Equipe": noms_equipes[rebond.equipe - 1] if rebond.equipe in (1, 2) else "",
+                 "Joueurs_Places": len(r.positions), "Frames_Ancres": " ".join(map(str, r.ancres)),
+                 "Remarque": r.remarque}
+        if r.valeur is None:
+            print(f"  ⚠️ Rebond frame {rebond.frame} : valeur non calculée ({r.remarque})")
+        else:
+            s = r.situation
+            print(f"  💯 Rebond frame {rebond.frame} : valeur {r.valeur:.3f} — {len(s.adversaires_1m)} adversaire(s) "
+                  f"à moins de 1 m, {len(s.adversaires_2m)} entre 1 et 2 m, {s.distance_panier:.1f} m du panier, "
+                  f"{len(r.positions)} joueurs placés (ancres : frames {', '.join(map(str, r.ancres))})"
+                  + (f" ({r.remarque})" if r.remarque else ""))
+            ligne.update(ligne_export(s, r.valeur))
+            cv2.imwrite(str(dossier_vues / f"vue_terrain_{rebond.frame:04d}.png"), dessiner_vue_rebond(r, noms_equipes))
+        lignes.append(ligne)
+
+    fichier_csv = Path(output_dir) / "valeurs_rebonds.csv"
+    if lignes:
+        pd.DataFrame(lignes).to_csv(fichier_csv, index=False)
+        print(f"Valeurs des rebonds enregistrées dans : {fichier_csv}")
+    elif fichier_csv.exists():
+        fichier_csv.unlink()
+    return resultats
+
+
+def main(input_video_path=config.VIDEO_PAR_DEFAUT, utiliser_cache=True, attribution="couleur", noms_equipes=None,
+         score=None, temps_restant=None):
     dossier_stubs, dossier_sortie = dossiers_pour_video(input_video_path)
     output_dir, stubs_dir = str(dossier_sortie), str(dossier_stubs)
     output_video_path = os.path.join(output_dir, "output_video.avi")
@@ -189,7 +200,8 @@ def main(input_video_path=config.VIDEO_PAR_DEFAUT, utiliser_cache=True, attribut
         print(f"⚠️ Maillots de couleurs proches (écart {team_assigner.ecart_couleurs:.0f}) : "
               "attribution des équipes peu fiable.")
 
-    ball_acquisition = BallAcquisitionDetector().detect_ball_possession(player_tracks, ball_tracks)
+    detecteur_possession = BallAcquisitionDetector()
+    ball_acquisition = detecteur_possession.detect_ball_possession(player_tracks, ball_tracks)
     pass_and_interception_detector = PassAndInterceptionDetector()
     passes = pass_and_interception_detector.detect_passes(ball_acquisition, player_assignment)
     interceptions = pass_and_interception_detector.detect_interceptions(ball_acquisition, player_assignment)
@@ -228,6 +240,12 @@ def main(input_video_path=config.VIDEO_PAR_DEFAUT, utiliser_cache=True, attribut
         par_equipe = [sum(1 for r in rebonds if r.equipe == e) for e in (1, 2)]
         print(f"📊 Rebonds : {noms_equipes[0]}: {par_equipe[0]}, {noms_equipes[1]}: {par_equipe[1]}")
 
+    # --- Valeur des rebonds (fonction du terrain virtuel) ---------------------
+    # La possession n'est confirmée qu'après min_frames frames : la prise du ballon est avant.
+    valeurs = valeurs_des_rebonds(rebonds, video_frames, player_tracks, court_keypoints, player_assignment, fps,
+                                  detecteur_possession.min_frames - 1, noms_equipes, output_dir,
+                                  score=score, temps_restant=temps_restant)
+
     # Pour l'affichage : équipe du rebondeur à la frame du rebond
     rebounds = [False] * len(video_frames)
     for rebond in rebonds:
@@ -255,6 +273,9 @@ def main(input_video_path=config.VIDEO_PAR_DEFAUT, utiliser_cache=True, attribut
     print(f"🔄 Passes: {nombre_evenements(passes)}")
     print(f"🛑 Interceptions: {nombre_evenements(interceptions)}")
     print(f"🏀 Frames de rebond détectées : {rebound_frames}")
+    for v in valeurs:
+        valeur = f"{v.valeur:.3f}" if v.valeur is not None else f"non calculée ({v.remarque})"
+        print(f"💯 Valeur du rebond frame {v.rebond.frame} : {valeur}")
 
 
 def parse_args():
@@ -267,6 +288,12 @@ def parse_args():
     parser.add_argument("--equipes", nargs=2, metavar=("EQUIPE_1", "EQUIPE_2"),
                         help="noms des équipes : avec --attribution couleur, l'équipe 1 est celle "
                              "au maillot le plus clair")
+    parser.add_argument("--score", nargs=2, type=int, metavar=("POINTS_1", "POINTS_2"),
+                        help="score au moment de l'action, équipe 1 puis équipe 2 (défaut : égalité) ; "
+                             "sert à la valeur du rebond (bonus de fin de match serré)")
+    parser.add_argument("--temps", type=int, metavar="SECONDES",
+                        help="secondes restantes dans le match au moment de l'action "
+                             "(défaut : hors fin de match)")
     parser.add_argument("--sans-cache", action="store_true",
                         help="recalcule les détections au lieu de relire les stubs pickle")
     return parser.parse_args()
@@ -274,4 +301,5 @@ def parse_args():
 
 if __name__ == "__main__":
     args = parse_args()
-    main(args.video, utiliser_cache=not args.sans_cache, attribution=args.attribution, noms_equipes=args.equipes)
+    main(args.video, utiliser_cache=not args.sans_cache, attribution=args.attribution, noms_equipes=args.equipes,
+         score=args.score, temps_restant=args.temps)
