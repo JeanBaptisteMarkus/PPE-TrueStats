@@ -23,5 +23,6 @@ MODELE_IDENTITE_JOUEURS = DOSSIER_MODELES / "JoueurEquipe.pt"
 FICHIER_JOUEURS = RACINE_PROJET / "data" / "joueurs_celtics_bucks.csv"
 
 # --- Paramètres de détection ------------------------------------------------
-SEUIL_CONFIANCE_TERRAIN = 0.2
+SEUIL_CONFIANCE_TERRAIN = 0.2  # détection du terrain lui-même
+SEUIL_CONFIANCE_REPERES = 0.5  # chaque repère du terrain (en dessous, il est ignoré)
 # Les seuils des tirs et rebonds (durées, marges) sont dans evenements/tirs.py
