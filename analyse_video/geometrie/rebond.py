@@ -13,8 +13,9 @@ Pour chaque rebond :
 5. on se ramène au demi-terrain du panier visé (repère du terrain virtuel), on construit la
    situation (`analyser_situation`) et on appelle `valeur_rebond`.
 
-Les joueurs ne sont pas identifiés dans la vidéo : leur taille et leur moyenne de rebonds
-sont la moyenne des joueurs NBA du CSV (les termes de taille et de stats sont donc neutres).
+Un joueur reconnu (numéro de maillot + effectif du match, voir identification/) garde sa
+taille et sa moyenne de rebonds ; les autres reçoivent la moyenne des joueurs NBA du CSV
+(les termes de taille et de stats sont alors neutres).
 """
 from collections import Counter
 from dataclasses import dataclass, field
@@ -58,6 +59,7 @@ class ValeurRebond:
     equipes: dict = field(default_factory=dict)    # id du suivi -> équipe (1 ou 2)
     panier_a_droite: Optional[bool] = None
     ancres: list = field(default_factory=list)     # frames d'homographie fiable utilisées
+    identites: dict = field(default_factory=dict)  # id du suivi -> joueur reconnu (nom, taille, rebonds)
 
 
 def moyennes_joueurs(fichier_joueurs):
@@ -133,13 +135,16 @@ def equipe_majoritaire(frames, player_assignment, joueur):
 
 
 def evaluer_rebond(rebond, player_tracks, court_keypoints, player_assignment, fps, decalage_possession,
-                   taille_moyenne, rebonds_moyens, score=None, temps_restant=None, camera=None):
+                   taille_moyenne, rebonds_moyens, score=None, temps_restant=None, camera=None, profil=None):
     """Valeur du rebond `rebond` (voir le docstring du module).
 
     - decalage_possession : frames entre la prise du ballon et la possession confirmée ;
     - score : (points de l'équipe 1, points de l'équipe 2), ou None (écart de 0) ;
     - temps_restant : secondes restantes dans le match, ou None (TEMPS_RESTANT_DEFAUT) ;
-    - camera : SuiviCamera pour propager l'homographie quand les repères manquent (conseillé).
+    - camera : SuiviCamera pour propager l'homographie quand les repères manquent (conseillé) ;
+    - profil : fonction (id du suivi, équipe) -> joueur reconnu (attributs nom, prenom, taille,
+      rebonds ; taille / rebonds à None si inconnus) ou None. Sans elle, ou pour un joueur non
+      reconnu, taille et rebonds sont les moyennes NBA.
     """
     n = len(player_tracks)
     prise = frame_prise(rebond, decalage_possession)
@@ -175,7 +180,14 @@ def evaluer_rebond(rebond, player_tracks, court_keypoints, player_assignment, fp
         equipe = rebond.equipe if i == rebond.joueur else equipe_majoritaire(frames, player_assignment, i)
         if equipe not in (1, 2):
             continue  # joueur sans équipe (arbitre passé au travers, suivi trop court...)
-        j = Joueur(f"suivi_{i}", str(i), "Joueur", taille_moyenne, rebonds_moyens, equipe)
+        reconnu = profil(i, equipe) if profil is not None else None
+        if reconnu is None:
+            j = Joueur(f"suivi_{i}", str(i), "Joueur", taille_moyenne, rebonds_moyens, equipe)
+        else:
+            j = Joueur(f"suivi_{i}", reconnu.nom, reconnu.prenom,
+                       taille_moyenne if reconnu.taille is None else reconnu.taille,
+                       rebonds_moyens if reconnu.rebonds is None else reconnu.rebonds, equipe)
+            resultat.identites[i] = reconnu
         j.position = list(vers_demi_terrain(x, y, resultat.panier_a_droite))
         joueurs[i] = j
         resultat.positions[i] = tuple(j.position)

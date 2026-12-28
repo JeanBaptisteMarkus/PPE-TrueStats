@@ -142,3 +142,22 @@ def test_homographie_propagee_quand_la_camera_bouge():
     assert r.ancres == [0]
     for j in places:
         assert r.positions[j] == pytest.approx(vers_demi_terrain(*places[j], True), abs=0.1)
+
+
+def test_joueur_reconnu_garde_sa_taille_et_ses_rebonds():
+    from analyse_video.identification import JoueurEffectif
+    places, equipes, tracks, assignation, kps = scene_video()
+    rebond = Rebond(frame=20, joueur=1, equipe=1, offensif=False, tir=None)
+    grand = JoueurEffectif("MIL", "34", "Antetokounmpo", "Giannis", taille=211, rebonds=None)
+    adversaire = JoueurEffectif("BOS", "9", "White", "Derrick", taille=193, rebonds=4.4)
+    profils = {(1, 1): grand, (2, 2): adversaire}
+    r = evaluer_rebond(rebond, tracks, kps, assignation, 30, 12, 200, 5.0,
+                       profil=lambda i, equipe: profils.get((i, equipe)))
+
+    assert r.identites == {1: grand, 2: adversaire}
+    assert r.situation.rebondeur.nom_complet == "Giannis Antetokounmpo"
+    assert (r.situation.rebondeur.taille, r.situation.rebondeur.stat_rebond) == (211, 5.0)  # rebonds inconnus : moyenne
+    adv = {a.id: a for a in r.situation.adversaires_1m}
+    assert (adv["suivi_2"].taille, adv["suivi_2"].stat_rebond) == (193, 4.4)
+    sans_profil = evaluer_rebond(rebond, tracks, kps, assignation, 30, 12, 200, 5.0)
+    assert r.valeur != sans_profil.valeur  # taille et stats réelles changent la valeur

@@ -28,13 +28,16 @@ def recouvrement(a, b):
     return largeur * hauteur / max(1e-6, min((a.x2 - a.x1) * a.h, (b.x2 - b.x1) * b.h))
 
 
+def creer_ocr():
+    """Moteur RapidOCR partagé (tableau de score, numéros de maillot). ImportError s'il n'est pas installé."""
+    from rapidocr_onnxruntime import RapidOCR  # import ici : dépendance seulement de ces étapes
+    # Pas de redimensionnement (sauf image > 1920 px) : les zones lues restent petites, donc rapides
+    return RapidOCR(det_limit_type="max", det_limit_side_len=1920)
+
+
 class LecteurTableau:
     def __init__(self, ocr=None):
-        if ocr is None:
-            from rapidocr_onnxruntime import RapidOCR  # import ici : dépendance seulement de cette étape
-            # Pas de redimensionnement (sauf image > 1920 px) : une bande de tableau reste petite, donc rapide
-            ocr = RapidOCR(det_limit_type="max", det_limit_side_len=1920)
-        self.ocr = ocr
+        self.ocr = ocr if ocr is not None else creer_ocr()
         self.bande = None  # (y1, y2) de la ligne du tableau dans l'image
 
     def jetons(self, image, dy=0, echelle=1.0, **options):

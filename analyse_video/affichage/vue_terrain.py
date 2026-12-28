@@ -43,8 +43,20 @@ def _fond_terrain():
     return img
 
 
-def dessiner_vue_rebond(resultat, noms_equipes):
-    """Image du demi-terrain avec les joueurs placés, les cercles de 1 m et 2 m et la valeur du rebond."""
+def etiquette(resultat, joueur, numeros):
+    """« #9 White » (reconnu), « 4 #35 » (numéro lu, absent de l'effectif) ou « 4 » (id du suivi)."""
+    reconnu = resultat.identites.get(joueur)
+    if reconnu is not None:
+        return f"#{reconnu.numero} {reconnu.nom}"
+    lu = numeros.get(joueur) if numeros else None
+    return f"{joueur} #{lu.numero}" if lu is not None else str(joueur)
+
+
+def dessiner_vue_rebond(resultat, noms_equipes, numeros=None):
+    """Image du demi-terrain avec les joueurs placés, les cercles de 1 m et 2 m et la valeur du rebond.
+
+    numeros : {id du suivi: NumeroLu} pour afficher les numéros lus (facultatif).
+    """
     img = _fond_terrain()
     rebond = resultat.rebond
     centre = resultat.positions[rebond.joueur]
@@ -58,13 +70,14 @@ def dessiner_vue_rebond(resultat, noms_equipes):
         if joueur == rebond.joueur:
             cv2.circle(img, _px(x, y), rayon + 4, (0, 0, 0), 2)
         cx, cy = _px(x, y)
-        cv2.putText(img, str(joueur), (cx + 12, cy - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5, couleur, 2)
+        cv2.putText(img, etiquette(resultat, joueur, numeros), (cx + 12, cy - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+                    couleur, 2)
 
     genre = {True: "offensif", False: "defensif", None: "type inconnu"}[rebond.offensif]
     equipe = noms_equipes[rebond.equipe - 1]
     y_texte = int(2 * MARGE + LONGUEUR_TERRAIN * ECHELLE) + 5
     lignes = [
-        f"Rebond {genre} (frame {rebond.frame}) : joueur {rebond.joueur}, {equipe}",
+        f"Rebond {genre} (frame {rebond.frame}) : {etiquette(resultat, rebond.joueur, numeros)}, {equipe}",
         f"Valeur du rebond : {resultat.valeur:.3f}   (bleu : {equipe}, rouge : adversaires)",
     ]
     for k, texte in enumerate(lignes):

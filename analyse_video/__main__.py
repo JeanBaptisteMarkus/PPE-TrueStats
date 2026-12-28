@@ -6,7 +6,8 @@
 3. attribution des équipes / identités, possession, passes, interceptions ;
 4. détection des tirs (réussis / ratés) puis des rebonds offensifs / défensifs ;
 5. valeur de chaque rebond : joueurs placés en mètres par homographie sur les repères du
-   terrain, score et temps restant lus sur le tableau de score, puis fonction du terrain virtuel ;
+   terrain, joueurs reconnus par leur numéro de maillot (avec --effectif), score et temps restant
+   lus sur le tableau de score, puis fonction du terrain virtuel ;
 6. export des frames de tir / rebond, des valeurs (CSV + vue de dessus) et de la vidéo annotée.
 
 Les résultats vont dans output_videos/<nom de la vidéo>/ et le cache des
@@ -34,7 +35,8 @@ from .detection import BallTracker, BasketDetector, CourtKeypointDetector, Playe
 from .equipes import EquipesParCouleur
 from .geometrie import SuiviCamera, evaluer_rebond, frame_prise, moyennes_joueurs
 from .evenements import BallAcquisitionDetector, DetecteurTirs, PassAndInterceptionDetector, paniers_par_frame
-from .tableau import LecteurTableau, scores_par_equipe
+from .identification import charger_effectif, effectif_par_equipe, normaliser_numero, numeros_autour
+from .tableau import LecteurTableau, creer_ocr, scores_par_equipe
 from .utils.video_utils import lire_fps, read_video, save_video
 from terrain_virtuel.export import ligne_export
 
@@ -83,13 +85,37 @@ def enregistrer_frames(video_frames, indices, dossier, prefixe):
         cv2.imwrite(os.path.join(dossier, f"{prefixe}_{idx:04d}.jpg"), video_frames[idx])
 
 
-def lecteur_de_tableau():
+def moteur_ocr():
     try:
-        return LecteurTableau()
+        return creer_ocr()
     except ImportError:
         print("⚠️ rapidocr_onnxruntime n'est pas installé (pip install -r requirements-video.txt) : "
-              "tableau de score non lu.")
+              "ni tableau de score ni numéros de maillot lus.")
         return None
+
+
+def profil_des_joueurs(numeros, effectifs):
+    """Fonction (id du suivi, équipe) -> joueur de l'effectif portant le numéro lu, ou None."""
+    def profil(i, equipe):
+        lu = numeros.get(i)
+        if lu is None or not effectifs:
+            return None
+        return effectifs.get(equipe, {}).get(normaliser_numero(lu.numero))
+    return profil
+
+
+def decrire_numeros(numeros, resultat, noms_equipes):
+    """« 7 -> #9 Derrick White (Celtics), 1 -> #9 (pas dans l'effectif des Bucks) »."""
+    morceaux = []
+    for i, lu in sorted(numeros.items()):
+        equipe = resultat.equipes.get(i)
+        nom_equipe = noms_equipes[equipe - 1] if equipe in (1, 2) else "équipe inconnue"
+        reconnu = resultat.identites.get(i)
+        if reconnu is not None:
+            morceaux.append(f"{i} -> #{lu.numero} {reconnu.nom_complet} ({nom_equipe})")
+        else:
+            morceaux.append(f"{i} -> #{lu.numero} ({nom_equipe}, pas reconnu)")
+    return ", ".join(morceaux)
 
 
 def contexte_du_rebond(lecteur, video_frames, prise, fps, noms_equipes, score, temps_restant):
@@ -126,7 +152,8 @@ def contexte_du_rebond(lecteur, video_frames, prise, fps, noms_equipes, score, t
 
 
 def valeurs_des_rebonds(rebonds, video_frames, player_tracks, court_keypoints, player_assignment, fps,
-                        decalage_possession, noms_equipes, output_dir, score=None, temps_restant=None):
+                        decalage_possession, noms_equipes, output_dir, score=None, temps_restant=None,
+                        fichier_effectif=None):
     """Valeur de chaque rebond (fonction du terrain virtuel) : terminal, CSV et vue de dessus."""
     taille, rebonds_moyens = moyennes_joueurs(config.FICHIER_JOUEURS_NBA)
     dossier_vues = Path(output_dir) / "rebound_frames"
@@ -135,19 +162,34 @@ def valeurs_des_rebonds(rebonds, video_frames, player_tracks, court_keypoints, p
         ancienne.unlink()
 
     camera = SuiviCamera(video_frames, player_tracks)
-    lecteur = lecteur_de_tableau() if rebonds and (score is None or temps_restant is None) else None
+    ocr = moteur_ocr() if rebonds else None
+    lecteur = LecteurTableau(ocr) if ocr is not None and (score is None or temps_restant is None) else None
+    effectifs = None
+    if fichier_effectif is not None:
+        effectifs = effectif_par_equipe(charger_effectif(fichier_effectif), noms_equipes)
+        for k, nom in enumerate(noms_equipes, start=1):
+            print(f"  Effectif {nom} : {len(effectifs[k])} joueurs avec numéro"
+                  + ("" if effectifs[k] else " (aucune équipe du fichier ne correspond : vérifier --equipes)"))
     lignes, resultats = [], []
     for rebond in rebonds:
+        prise = frame_prise(rebond, decalage_possession)
         score_r, temps_r, source_score, source_temps = contexte_du_rebond(
-            lecteur, video_frames, frame_prise(rebond, decalage_possession), fps, noms_equipes, score, temps_restant)
+            lecteur, video_frames, prise, fps, noms_equipes, score, temps_restant)
+        numeros = numeros_autour(ocr, video_frames, player_tracks, prise, fps) if ocr is not None else {}
         r = evaluer_rebond(rebond, player_tracks, court_keypoints, player_assignment, fps, decalage_possession,
-                           taille, rebonds_moyens, score=score_r, temps_restant=temps_r, camera=camera)
+                           taille, rebonds_moyens, score=score_r, temps_restant=temps_r, camera=camera,
+                           profil=profil_des_joueurs(numeros, effectifs))
         resultats.append(r)
+        if numeros:
+            print(f"  👕 Numéros lus autour de la frame {prise} : {decrire_numeros(numeros, r, noms_equipes)}")
         ligne = {"Frame_Rebond": rebond.frame, "Frame_Prise": r.frame_prise, "Joueur_Suivi": rebond.joueur,
                  "Equipe": noms_equipes[rebond.equipe - 1] if rebond.equipe in (1, 2) else "",
                  "Joueurs_Places": len(r.positions), "Frames_Ancres": " ".join(map(str, r.ancres)),
                  "Score_Equipe_1": score_r[0] if score_r else "", "Score_Equipe_2": score_r[1] if score_r else "",
-                 "Source_Score": source_score, "Source_Temps": source_temps, "Remarque": r.remarque}
+                 "Source_Score": source_score, "Source_Temps": source_temps,
+                 "Numero_Rebondeur": numeros[rebond.joueur].numero if rebond.joueur in numeros else "",
+                 "Numeros_Lus": " ".join(f"{i}:#{lu.numero}" for i, lu in sorted(numeros.items())),
+                 "Joueurs_Reconnus": len(r.identites), "Remarque": r.remarque}
         if r.valeur is None:
             print(f"  ⚠️ Rebond frame {rebond.frame} : valeur non calculée ({r.remarque})")
         else:
@@ -157,7 +199,7 @@ def valeurs_des_rebonds(rebonds, video_frames, player_tracks, court_keypoints, p
                   f"{len(r.positions)} joueurs placés (ancres : frames {', '.join(map(str, r.ancres))})"
                   + (f" ({r.remarque})" if r.remarque else ""))
             ligne.update(ligne_export(s, r.valeur))
-            cv2.imwrite(str(dossier_vues / f"vue_terrain_{rebond.frame:04d}.png"), dessiner_vue_rebond(r, noms_equipes))
+            cv2.imwrite(str(dossier_vues / f"vue_terrain_{rebond.frame:04d}.png"), dessiner_vue_rebond(r, noms_equipes, numeros))
         lignes.append(ligne)
 
     fichier_csv = Path(output_dir) / "valeurs_rebonds.csv"
@@ -170,7 +212,7 @@ def valeurs_des_rebonds(rebonds, video_frames, player_tracks, court_keypoints, p
 
 
 def main(input_video_path=config.VIDEO_PAR_DEFAUT, utiliser_cache=True, attribution="couleur", noms_equipes=None,
-         score=None, temps_restant=None):
+         score=None, temps_restant=None, fichier_effectif=None):
     dossier_stubs, dossier_sortie = dossiers_pour_video(input_video_path)
     output_dir, stubs_dir = str(dossier_sortie), str(dossier_stubs)
     output_video_path = os.path.join(output_dir, "output_video.avi")
@@ -291,7 +333,7 @@ def main(input_video_path=config.VIDEO_PAR_DEFAUT, utiliser_cache=True, attribut
     # La possession n'est confirmée qu'après min_frames frames : la prise du ballon est avant.
     valeurs = valeurs_des_rebonds(rebonds, video_frames, player_tracks, court_keypoints, player_assignment, fps,
                                   detecteur_possession.min_frames - 1, noms_equipes, output_dir,
-                                  score=score, temps_restant=temps_restant)
+                                  score=score, temps_restant=temps_restant, fichier_effectif=fichier_effectif)
 
     # Pour l'affichage : équipe du rebondeur à la frame du rebond
     rebounds = [False] * len(video_frames)
@@ -342,6 +384,10 @@ def parse_args():
     parser.add_argument("--temps", type=int, metavar="SECONDES",
                         help="secondes restantes dans le match au moment de l'action (défaut : lu sur le "
                              "tableau de score, sinon hors fin de match)")
+    parser.add_argument("--effectif", metavar="FICHIER_CSV",
+                        help="effectif du match (Equipe,Numero,Nom,Prenom,Taille,AverageRebond) : les joueurs "
+                             "dont le numéro de maillot est lu reçoivent leur taille et leur moyenne de rebonds "
+                             "(sinon : moyennes NBA)")
     parser.add_argument("--sans-cache", action="store_true",
                         help="recalcule les détections au lieu de relire les stubs pickle")
     return parser.parse_args()
@@ -350,4 +396,4 @@ def parse_args():
 if __name__ == "__main__":
     args = parse_args()
     main(args.video, utiliser_cache=not args.sans_cache, attribution=args.attribution, noms_equipes=args.equipes,
-         score=args.score, temps_restant=args.temps)
+         score=args.score, temps_restant=args.temps, fichier_effectif=args.effectif)
