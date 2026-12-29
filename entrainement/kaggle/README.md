@@ -2,18 +2,21 @@
 
 Trois scripts autonomes, un par notebook Kaggle. Chacun écrit ses poids dans `/kaggle/working/poids/`.
 
-| Script | Produit | Clé Roboflow | Durée indicative |
-|---|---|---|---|
-| `kaggle_joueurs_ballon.py` | `player_detector.pt` + `ball_detector.pt` (même modèle) | oui | plusieurs heures |
-| `kaggle_reperes_terrain.py` | `court_keypoint.pt` | oui | le plus long (jusqu'à 11 h) |
-| `kaggle_panier.py` | `panier.pt` | non | ~15 min |
+| Script | Produit | Utilisé par l'analyse | Clé Roboflow | Durée indicative |
+|---|---|---|---|---|
+| `kaggle_joueurs_ballon.py` | `player_detector.pt` + `ball_detector.pt` (même modèle) | non, remplacé | oui | plusieurs heures |
+| `kaggle_reperes_terrain.py` | `court_keypoint.pt` | non, remplacé | oui | le plus long (jusqu'à 11 h) |
+| `kaggle_panier.py` | `panier.pt` | **oui** | non | ~15 min |
 
-Ces quatre fichiers suffisent pour lancer `python -m analyse_video` (attribution des équipes par couleur).
+**Vous n'avez rien à entraîner pour lancer `python -m analyse_video`.** `panier.pt` est fourni avec le projet et
+`python -m analyse_video.telecharger_modeles` télécharge les autres modèles (voir le
+[README des modèles](../../analyse_video/models/README.md)). Seul `kaggle_panier.py` sert encore, pour améliorer
+`panier.pt`. Les deux autres scripts produisent d'anciens modèles que l'analyse n'utilise plus.
 
 ## Une fois par compte
 
 1. Vérifiez votre numéro de téléphone (*Settings → Phone verification*) : sans ça, pas de GPU ni d'Internet.
-2. Récupérez votre clé API Roboflow (*Roboflow → Settings → API Keys*).
+2. Pour les deux scripts Roboflow seulement, récupérez votre clé API (*Roboflow → Settings → API Keys*).
 
 ## Pour chaque script
 
