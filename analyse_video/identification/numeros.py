@@ -19,6 +19,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .. import config
 from ..utils.stub_utils import read_stub, save_stub
 
 ZONE_TORSE = (0.05, 0.60)  # partie de la boîte du joueur (en hauteur) où peut se trouver le numéro
@@ -30,7 +31,7 @@ VOTES_MIN = 2
 PART_MIN = 0.6
 FENETRE_S = 1.5            # demi-fenêtre (s) de lecture autour de l'action
 PAS_FRAMES = 3             # une frame sur 3 : les frames voisines apportent peu de nouveau
-PARSEQ = "baudm/parseq:1902db043c029a7e03a3818c616c06600af574be"  # version figée
+PARSEQ = "baudm/parseq:1902db043c029a7e03a3818c616c06600af574be"  # version figée, si notre copie manque
 
 
 @dataclass
@@ -40,14 +41,23 @@ class NumeroLu:
     lectures: int      # lectures d'un numéro, quel qu'il soit
 
 
+def charger_parseq():
+    """Modèle PARSeq, depuis models/ (voir telecharger_modeles.py) ou, à défaut, depuis le dépôt de son auteur."""
+    import torch  # import ici : dépendance seulement de cette étape
+    if not (config.MODELE_PARSEQ.exists() and (config.DOSSIER_CODE_PARSEQ / "empreinte.txt").exists()):
+        return torch.hub.load(PARSEQ, "parseq", pretrained=True, trust_repo=True, skip_validation=True, verbose=False)
+    modele = torch.hub.load(str(config.DOSSIER_CODE_PARSEQ), "parseq", source="local", pretrained=False)
+    modele.model.load_state_dict(torch.load(config.MODELE_PARSEQ, map_location="cpu", weights_only=True))
+    return modele
+
+
 class LecteurParseq:
     """Lit un nombre de 1 ou 2 chiffres sur des images de numéros."""
 
     def __init__(self):
         import torch  # import ici : dépendance seulement de cette étape
         self.torch = torch
-        self.model = torch.hub.load(PARSEQ, "parseq", pretrained=True, trust_repo=True, skip_validation=True,
-                                    verbose=False).eval()
+        self.model = charger_parseq().eval()
         self.taille = tuple(self.model.hparams.img_size)  # (hauteur, largeur)
         tokenizer = self.model.tokenizer
         permis = [tokenizer.eos_id] + [tokenizer._stoi[c] for c in "0123456789"]

@@ -20,6 +20,7 @@ donnees_rebonds.xlsx
 *.pt
 # Exception : modèle du panier (6,5 Mo), entraîné par nous et disponible nulle part ailleurs
 !analyse_video/models/panier.pt
+analyse_video/models/parseq/
 analyse_video/input_videos/
 analyse_video/output_videos/
 analyse_video/stubs/

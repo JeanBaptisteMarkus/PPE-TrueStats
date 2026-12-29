@@ -122,7 +122,7 @@ The commands below are the same on the three systems. Run them from the `PPE-Tru
 
 <div align="justify">
 
-A model is a file of trained weights that recognizes objects in an image. The analysis needs five of them. The repository includes `panier.pt`, our own model, which detects the basket. This command downloads the other four, about 110 MB in total:
+A model is a file of trained weights that recognizes objects in an image. The analysis needs six of them. The repository includes `panier.pt`, our own model, which detects the basket. This command downloads the other five, about 210 MB in total:
 
 </div>
 
@@ -132,7 +132,7 @@ python -m analyse_video.telecharger_modeles
 
 <div align="justify">
 
-It checks each file against a known SHA-256 fingerprint and puts it in `analyse_video/models/`. You have nothing to copy, and you only need to run it once.
+It takes them from [our own copy](https://github.com/JeanBaptisteMarkus/PPE-TrueStats/releases/tag/modeles-v1), and from the author's site if our copy is not available. It checks each file against a known SHA-256 fingerprint and puts it in `analyse_video/models/`. You have nothing to copy, and you only need to run it once.
 
 To train `panier.pt` again, use [`kaggle_panier.py`](entrainement/kaggle/kaggle_panier.py) (see the [guide in French](entrainement/kaggle/README.md)).
 
@@ -281,7 +281,7 @@ The program keeps its detections for the next run in `analyse_video/stubs/`.
 | [NBA.com](https://www.nba.com), through [`nba_api`](https://github.com/swar/nba_api) | Official NBA statistics, without an API key | Team rosters: names, numbers, heights and rebounds per game |
 | [Ultralytics YOLO](https://github.com/ultralytics/ultralytics) | Runs detection and pose models | Runs the models above, our basket model and the pose model |
 | [supervision](https://github.com/roboflow/supervision) | Tools for video detection, with the ByteTrack tracker | Follows players and referees from frame to frame |
-| [PARSeq](https://github.com/baudm/parseq) | Reads text in small images | Reads the digits on the jerseys. It downloads about 90 MB on first use |
+| [PARSeq](https://github.com/baudm/parseq) | Reads text in small images | Reads the digits on the jerseys |
 | [RapidOCR](https://github.com/RapidAI/RapidOCR) | Reads text in images | Reads the score and the clock |
 | [OpenCV](https://opencv.org) | Image and video processing | Reads and writes videos, follows the camera, converts pixels to meters, draws the results |
 

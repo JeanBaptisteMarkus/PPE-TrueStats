@@ -19,6 +19,9 @@ MODELE_TERRAIN = DOSSIER_BASKETBALL_ANALYSIS / "court_keypoints.pt"    # 33 rep�
 MODELE_NUMEROS = DOSSIER_BASKETBALL_ANALYSIS / "jersey_number_detector_sportsmot.pt"
 # Modèle de pose d'Ultralytics (même commande de téléchargement) : pieds des joueurs
 MODELE_POSE = DOSSIER_MODELES / "yolo11m-pose.pt"
+# PARSeq (même commande) : lit les chiffres des maillots
+MODELE_PARSEQ = DOSSIER_MODELES / "parseq-bb5792a6.pt"
+DOSSIER_CODE_PARSEQ = DOSSIER_MODELES / "parseq"
 # Modèles du projet
 MODELE_PANIER = DOSSIER_MODELES / "panier.pt"
 MODELE_EQUIPES = DOSSIER_MODELES / "team.pt"
