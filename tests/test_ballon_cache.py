@@ -6,7 +6,7 @@ pytest.importorskip("cv2")
 pytest.importorskip("ultralytics")
 
 from analyse_video.detection import PorteurCache, vues_du_ballon
-from analyse_video.equipes import equipe_au_torse, frame_echange, separer_suivi
+from analyse_video.equipes import equipe_au_torse, equipes_a_corriger, frame_echange, separer_suivi
 
 CADRES = {1: (100, 100, 180, 320), 2: (300, 100, 380, 320), 3: (500, 100, 580, 320)}  # 220 px : 100 px par mètre
 FRAMES = range(20)
@@ -101,6 +101,21 @@ def test_equipe_au_torse_ne_tranche_pas_sans_ecart():
     images = [image({1: 110, 2: 110, 3: 100})] * len(FRAMES)
     equipes = [{1: 1, 2: 2, 3: 2} for _ in FRAMES]
     assert equipe_au_torse(images, [8, 9, 10], 2, suivis(), equipes, poses()) is None
+
+
+def test_equipes_a_corriger():
+    """Le suivi 2 est rangé dans l'équipe foncée mais porte un maillot clair pendant la prise."""
+    images = [image({1: 220, 2: 220, 3: 30})] * len(FRAMES)
+    equipes = [{1: 1, 2: 2, 3: 2} for _ in FRAMES]
+
+    def corriger(rebondeur, images=images):
+        return equipes_a_corriger(images, 10, rebondeur, suivis(), equipes, poses(), 30)
+
+    assert corriger(3) == {2: 1}
+    assert corriger(2) == {}  # le rebondeur n'est jamais corrigé ainsi
+    # Le torse ne contredit l'équipe que juste avant et après la prise : la fenêtre longue n'est pas d'accord
+    normale = image({1: 220, 2: 30, 3: 30})
+    assert corriger(3, [images[0] if 8 <= f <= 11 else normale for f in FRAMES]) == {}
 
 
 def test_separer_suivi():

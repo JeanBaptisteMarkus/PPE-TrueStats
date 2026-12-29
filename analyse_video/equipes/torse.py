@@ -13,6 +13,8 @@ from ..geometrie.appuis import associer
 COINS_TORSE = [5, 6, 12, 11]  # épaules et hanches du squelette COCO
 CONFIANCE_CORPS = 0.5
 IMAGES_MIN = 3                # images où le joueur peut être comparé aux deux équipes
+POSES_PAR_S = 20              # squelettes regardés par seconde autour du rebond
+FENETRES_S = (0.1, 0.25)      # demi-fenêtres (s) qui doivent être d'accord pour corriger une équipe
 ECART_MIN = 40                # écart de clarté (0-255) entre les deux équipes pour pouvoir trancher
 
 
@@ -48,6 +50,34 @@ def equipe_au_torse(video_frames, frames, joueur, player_tracks, player_assignme
     if len(positions) < IMAGES_MIN:
         return None
     return 1 if np.median(positions) > 0.5 else 2
+
+
+def equipes_a_corriger(video_frames, prise, rebondeur, player_tracks, player_assignment, poses, fps):
+    """{id du suivi: équipe} des joueurs dont le torse contredit l'équipe au moment de la prise.
+
+    Un suivi qui passe plusieurs fois d'un joueur à un adversaire garde l'équipe la plus fréquente,
+    parfois fausse au moment du rebond. On ne corrige que si une fenêtre courte et une plus longue
+    donnent la même équipe. Le rebondeur est exclu : ses bras levés et le ballon cachent son torse.
+    """
+    pas = max(1, round(fps / POSES_PAR_S))
+
+    def fenetre(joueur, duree):
+        k = max(1, round(duree * fps) // pas)
+        frames = range(prise - k * pas, prise + k * pas + 1, pas)
+        return [f for f in frames if 0 <= f < len(player_tracks) and joueur in player_tracks[f]]
+
+    corrections = {}
+    for joueur in sorted({i for f in range(max(0, prise - pas), min(len(player_tracks), prise + pas + 1))
+                          for i in player_tracks[f]} - {rebondeur}):
+        actuelles = [player_assignment[f].get(joueur) for f in fenetre(joueur, FENETRES_S[0])]
+        actuelles = [e for e in actuelles if e in (1, 2)]
+        if not actuelles:
+            continue
+        autre = 3 - max(set(actuelles), key=actuelles.count)
+        if all(equipe_au_torse(video_frames, fenetre(joueur, d), joueur, player_tracks, player_assignment,
+                               poses) == autre for d in FENETRES_S):
+            corrections[joueur] = autre
+    return corrections
 
 
 def frame_echange(player_tracks, joueur, debut, fin, mouvement=None):

@@ -6,14 +6,18 @@ Règle, frame par frame (coordonnées image, y vers le bas) :
    en l'air au début de la vidéo (tireur inconnu). Un adversaire qui n'a le ballon qu'un
    instant juste avant est un défenseur au contact : le tireur est le porteur précédent ;
 2. tir : sans que personne ne le récupère, le ballon monte au-dessus du centre
-   de la zone du panier, puis entre dans cette zone en moins de DUREE_VOL_MAX.
-   Une passe est attrapée avant, ou ne monte pas assez ;
+   de la zone du panier, puis redescend dans cette zone en moins de DUREE_VOL_MAX.
+   Une passe est attrapée avant, ou ne monte pas assez. Un tir du coin peut croiser
+   la zone à l'image pendant sa montée : tant que le ballon monte, on ne juge rien ;
 3. issue : le tir est réussi si le ballon ressort de la zone par le bas, dans sa
    partie centrale (il passe dans le cercle). Il est raté s'il en ressort par un
    autre côté, ou si un joueur le récupère dans la zone. Seule une vraie vue du ballon
-   compte : une position interpolée ne prouve pas qu'il est passé dans le cercle ;
+   compte : une position interpolée ne prouve pas qu'il est passé dans le cercle.
+   Tant qu'on voit le ballon dans la zone (rebonds sur le cercle, claquettes), on attend.
+   Si la vidéo s'arrête avant la sortie, le tir est compté mais son issue est inconnue ;
 4. rebond : première récupération du ballon après un tir raté, dans les
-   DUREE_REBOND_MAX secondes. Offensif si le rebondeur est de l'équipe du tireur.
+   DUREE_REBOND_MAX secondes. Un joueur qui frôle le ballon juste avant qu'un autre
+   le prenne n'est pas le rebondeur. Offensif si le rebondeur est de l'équipe du tireur.
    Si le ballon n'a pas été vu pendant cette récupération, il est caché dans les mains
    de quelqu'un : on cherche qui (voir detection/ballon_cache.py).
 
@@ -33,11 +37,12 @@ from typing import Optional
 from .ball_acquisition_detector import DUREE_POSSESSION_MIN
 
 DUREE_VOL_MAX = 3.0      # s entre le départ du ballon et son arrivée au panier
-DUREE_ISSUE_MAX = 1.5    # s pour que le ballon ressorte de la zone du panier
+DUREE_ISSUE_MAX = 1.5    # s sans voir le ballon dans la zone du panier avant d'abandonner
 DUREE_REBOND_MAX = 5.0   # s entre la sortie du ballon et la récupération
-DUREE_CONTACT_MAX = 0.25  # s : possession plus courte d'un adversaire avant le tir = défenseur au contact
+DUREE_CONTACT_MAX = 0.25  # s : possession plus courte d'un adversaire avant le tir = défenseur au contact ; même durée pour un ballon frôlé au rebond
 RECHERCHE_TIREUR = 1.5   # s : recul maximal pour trouver le porteur précédent
 MARGE_ZONE = 0.25        # marge autour du cadre du panier, en largeurs de cadre
+DESCENTE_MIN = 0.5       # le ballon redescend s'il est à ce nombre de diamètres sous son sommet
 BANDE_CENTRALE = 0.30    # demi-largeur (en largeurs de cadre) de la sortie « dans le cercle »
 
 
@@ -48,7 +53,7 @@ class Tir:
     equipe: Optional[int]       # équipe du tireur (1, 2 ou None)
     arrivee: int                # première frame du ballon dans la zone du panier
     fin: int                    # frame où le ballon quitte la zone (ou est récupéré)
-    reussi: bool
+    reussi: Optional[bool]      # None : la vidéo s'arrête avant l'issue
 
 
 @dataclass
@@ -108,7 +113,7 @@ class DetecteurTirs:
                 t = depart + 1
                 continue
             tirs.append(tir)
-            if not tir.reussi:
+            if tir.reussi is False:
                 rebond = self._chercher_rebond(possession, equipes, tir, vues, porteur_cache)
                 if rebond:
                     rebonds.append(rebond)
@@ -144,8 +149,9 @@ class DetecteurTirs:
         n = len(ball_positions)
         tireur, equipe = self._tireur(possession, equipes, depart)
 
-        # 1. le ballon monte au-dessus du centre de la zone, puis y entre, sans être récupéré
+        # 1. le ballon monte au-dessus du centre de la zone, puis y redescend, sans être récupéré
         monte = False
+        sommet = math.inf  # hauteur la plus haute du vol, par rapport au panier (la caméra bouge)
         arrivee = None
         for t in range(depart, min(n, depart + self.frames_vol + 1)):
             if possession[t] != -1:
@@ -155,31 +161,55 @@ class DetecteurTirs:
             zone = zone_panier(paniers[t], self.diametre_ballon)
             if ball_positions[t][1] < (zone[1] + zone[3]) / 2:
                 monte = True
-            if monte and _dans(ball_positions[t], zone):
+            hauteur = ball_positions[t][1] - paniers[t][1]
+            sommet = min(sommet, hauteur)
+            descend = hauteur > sommet + DESCENTE_MIN * self.diametre_ballon
+            if monte and descend and _dans(ball_positions[t], zone):
                 arrivee = t
                 break
         if arrivee is None:
             return None
 
         # 2. issue : sortie de la zone par le bas au centre (réussi), sinon raté
-        for t in range(arrivee + 1, min(n, arrivee + self.frames_issue + 1)):
+        derniere_vue = arrivee
+        for t in range(arrivee + 1, n):
+            if t > derniere_vue + self.frames_issue:
+                return None  # ballon perdu de vue : on ne compte rien
             if possession[t] != -1:
                 return Tir(depart, tireur, equipe, arrivee, t, reussi=False)
             if t not in vues or ball_positions[t][0] is None or paniers[t] is None:
                 continue
             zone = zone_panier(paniers[t], self.diametre_ballon)
             if _dans(ball_positions[t], zone):
+                derniere_vue = t
                 continue
             x, y = ball_positions[t]
             x1, _, x2, _ = paniers[t]
             centre_x = (x1 + x2) / 2
             reussi = y > zone[3] and abs(x - centre_x) <= BANDE_CENTRALE * (x2 - x1)
-            return Tir(depart, tireur, equipe, arrivee, t, reussi=reussi)
-        return None  # issue inconnue (ballon perdu de vue) : on ne compte rien
+            return Tir(depart, tireur, equipe, arrivee, t, reussi=bool(reussi))
+        return Tir(depart, tireur, equipe, arrivee, n - 1, reussi=None)  # la vidéo s'arrête avant l'issue
+
+    def _premiere_prise(self, possession, debut, fin):
+        """Première frame de possession entre `debut` et `fin`, sans les ballons seulement frôlés.
+
+        Un joueur qui n'a le ballon qu'un instant, juste avant un autre, l'a touché sans le prendre.
+        """
+        t = next((t for t in range(debut, fin) if possession[t] != -1), None)
+        while t is not None:
+            perte = next((k for k in range(t, len(possession)) if possession[k] != possession[t]), None)
+            if perte is None or perte - t >= self.frames_contact:
+                return t
+            suivante = next((k for k in range(perte, min(fin, perte + round(self.frames_contact) + 1))
+                             if possession[k] != -1), None)
+            if suivante is None or possession[suivante] == possession[t]:
+                return t
+            t = suivante
+        return None
 
     def _chercher_rebond(self, possession, equipes, tir, vues, porteur_cache):
         fin = min(len(possession), tir.fin + self.frames_rebond + 1)
-        t = next((t for t in range(tir.arrivee, fin) if possession[t] != -1), None)
+        t = self._premiere_prise(possession, tir.arrivee, fin)
         joueur, boites = (None if t is None else possession[t]), {}
         if porteur_cache is not None and (t is None or vues.isdisjoint(range(t - self.decalage, t + 1))):
             derniere_vue = max((v for v in vues if v < (fin if t is None else t)), default=tir.arrivee)

@@ -239,3 +239,52 @@ def test_ballon_cache_non_trouve_garde_la_possession():
     positions, possession = tir_puis_chute()
     _, rebonds = detecter_vues(positions, possession, set(range(52)), lambda f: None)
     assert rebonds[0].joueur == 9 and rebonds[0].ballon_cache == {}
+
+
+def test_tir_du_coin_qui_croise_la_zone_en_montant():
+    """Le ballon passe devant la zone pendant sa montée, en ressort, puis retombe dans le cercle."""
+    positions, possession = scenario([
+        (7, tenu((660, 350))),
+        (-1, vol((660, 330), CERCLE, 40)),
+        (-1, [(610, 140 + 6 * k) for k in range(1, 15)]),
+        (9, tenu((610, 400))),
+    ])
+    assert any(600 < x < 667 and 73 < y < 187 for x, y in positions[20:35])  # il croise bien la zone en montant
+    tirs, rebonds = detecter(positions, possession)
+    assert [t.reussi for t in tirs] == [True] and rebonds == []
+
+
+def test_ballon_devie_longtemps_pres_du_panier():
+    """Claquettes pendant 2 s dans la zone, puis rebond : le tir reste compté tant que le ballon est vu."""
+    positions, possession = scenario([
+        (7, tenu((300, 350))),
+        (-1, vol((300, 330), CERCLE, 30)),
+        (-1, [(600 + 20 * (k % 2), 110) for k in range(60)]),
+        (-1, vol((600, 110), (450, 300), 15, sommet=90)),
+        (9, tenu((450, 300))),
+    ])
+    tirs, rebonds = detecter(positions, possession)
+    assert [t.reussi for t in tirs] == [False] and [r.joueur for r in rebonds] == [9]
+    # Le même ballon, perdu de vue dans la zone : on ne compte rien
+    assert detecter_vues(positions, possession, set(range(52))) == ([], [])
+
+
+def test_video_coupee_avant_l_issue():
+    positions, possession = scenario([(7, tenu((300, 350))), (-1, vol((300, 330), CERCLE, 30))])
+    tirs, rebonds = detecter(positions, possession)
+    assert [t.reussi for t in tirs] == [None] and rebonds == []
+
+
+@pytest.mark.parametrize("contact, rebondeur", [(3, 8), (20, 9)])
+def test_ballon_frole_n_est_pas_un_rebond(contact, rebondeur):
+    """Le 9 frôle le ballon, le 8 le prend juste après : le rebond est pour le 8. S'il le garde, c'est pour le 9."""
+    positions, possession = scenario([
+        (7, tenu((300, 350))),
+        (-1, vol((300, 330), CERCLE, 30)),
+        (-1, vol(CERCLE, (700, 320), 20, sommet=60)),
+        (9, tenu((700, 320), contact)),
+        (-1, tenu((700, 320), 5)),
+        (8, tenu((700, 320))),
+    ])
+    _, rebonds = detecter(positions, possession)
+    assert [r.joueur for r in rebonds] == [rebondeur]

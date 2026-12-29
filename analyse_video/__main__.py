@@ -45,7 +45,14 @@ from .detection import (
     vues_du_ballon,
 )
 from .detection.ball_tracker import CONFIANCE_MIN, IMAGES_PAR_S, TAILLES_IMAGE
-from .equipes import EquipesParCouleur, couper_suivis_echanges, equipe_au_torse, frame_echange, separer_suivi
+from .equipes import (
+    EquipesParCouleur,
+    couper_suivis_echanges,
+    equipe_au_torse,
+    equipes_a_corriger,
+    frame_echange,
+    separer_suivi,
+)
 from .geometrie import SuiviCamera, evaluer_rebond, frame_prise, moyennes_joueurs
 from .evenements import (
     BallAcquisitionDetector,
@@ -258,9 +265,13 @@ def valeurs_des_rebonds(rebonds, video_frames, player_tracks, court_keypoints, p
             rebond.equipe = equipes_lues[rebond.joueur]
             if rebond.tir.equipe is not None:
                 rebond.offensif = rebond.equipe == rebond.tir.equipe
+        # Équipe des autres joueurs : numéro lu s'il est propre à une équipe, sinon torse s'il contredit la couleur
+        equipes_sures = equipes_a_corriger(video_frames, prise, rebond.joueur, player_tracks, player_assignment,
+                                           poses, fps)
+        equipes_sures.update({i: e for i, e in equipes_lues.items() if e})
         r = evaluer_rebond(rebond, player_tracks, court_keypoints, player_assignment, fps, decalage_possession,
                            taille, rebonds_moyens, score=score_r, temps_restant=temps_r, camera=camera,
-                           profil=profil_des_joueurs(lectures, effectifs), equipes_lues=equipes_lues, poses=poses,
+                           profil=profil_des_joueurs(lectures, effectifs), equipes_lues=equipes_sures, poses=poses,
                            ball_positions=ball_positions)
         numeros = numeros_retenus(lectures, r, effectifs)
         resultats.append(r)
@@ -446,7 +457,8 @@ def main(input_video_path=config.VIDEO_PAR_DEFAUT, utiliser_cache=True, attribut
     for tir in tirs:
         tireur = (f"suivi n° {tir.tireur} ({nom_equipe(tir.equipe, noms_equipes)})" if tir.tireur is not None
                   else "tireur inconnu")
-        champ("Tir", f"{'réussi' if tir.reussi else 'raté'}, {instant(tir.depart, fps)}, {tireur}")
+        issue = {True: "réussi", False: "raté", None: "issue inconnue (vidéo coupée)"}[tir.reussi]
+        champ("Tir", f"{issue}, {instant(tir.depart, fps)}, {tireur}")
 
     shot_dir = os.path.join(output_dir, "shot_frames")
     enregistrer_frames(video_frames, [tir.depart for tir in tirs], shot_dir, "shot_frame")
@@ -482,9 +494,9 @@ def main(input_video_path=config.VIDEO_PAR_DEFAUT, utiliser_cache=True, attribut
     save_video(output_video_frames, output_video_path, fps=fps)
 
     titre("RÉSUMÉ")
-    reussis = sum(tir.reussi for tir in tirs)
+    reussis, rates, inconnus = (sum(tir.reussi is issue for tir in tirs) for issue in (True, False, None))
     par_equipe = [sum(1 for r in rebonds if r.equipe == e) for e in (1, 2)]
-    champ("Tirs", f"{len(tirs)} (réussis : {reussis}, ratés : {len(tirs) - reussis})")
+    champ("Tirs", f"{len(tirs)} (réussis : {reussis}, ratés : {rates}{f', issue inconnue : {inconnus}' if inconnus else ''})")
     champ("Rebonds", f"{len(rebonds)} ({noms_equipes[0]} : {par_equipe[0]}, {noms_equipes[1]} : {par_equipe[1]})")
     champ("Passes", nombre_evenements(passes))
     champ("Interceptions", nombre_evenements(interceptions))
