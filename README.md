@@ -107,7 +107,17 @@ The roster links a jersey number to a player's name, height and rebounds per gam
 python -m analyse_video.identification.creer_effectif --equipes MIL BOS --saison 2025-26
 ```
 
-Use the season of the game in your video. This step is optional: without a roster, the program gives each player the average height and rebounds of the players in `data/joueurs_nba.csv`.
+Use the season of the game in your video. Git ignores the `data/effectifs/` folder, so each person creates the rosters on their own computer. Our five test clips come from three games:
+
+| Clips | Teams and season |
+|---|---|
+| `video7.mp4`, `video8.mp4`, `video9.mp4` | `--equipes MIL BOS --saison 2025-26` |
+| `rebond_1.mp4` | `--equipes MIA SAS --saison 2012-13` |
+| `rebond_2.mp4` | `--equipes DEN DET --saison 2011-12` |
+
+NBA.com updates the averages during the season, so the value of a recent rebound can change a little if you create the roster again.
+
+This step is optional: without a roster, the program gives each player the average height and rebounds of the players in `data/joueurs_nba.csv`.
 
 ### 5. Run the analysis
 
@@ -317,7 +327,7 @@ Choose the teams, the score and the time, then drag the players on the court. Cl
 ```text
 analyse_video/      Video analysis
 terrain_virtuel/    Virtual court and rebound value formula
-data/               Players and rosters (CSV)
+data/               NBA players (CSV), and the rosters you create
 entrainement/       Scripts that train our own models
 experimentations/   Early prototypes
 tests/              Automated tests

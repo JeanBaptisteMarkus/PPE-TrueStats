@@ -27,6 +27,9 @@ runs/
 *.mp4
 *.avi
 
+# Effectifs des matchs : recréés par analyse_video.identification.creer_effectif
+data/effectifs/
+
 # Datasets d'entraînement
 entrainement/dataset/
 entrainement/frames/
