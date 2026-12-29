@@ -5,7 +5,8 @@ supervision<0.31  # suivi ByteTrack (sv.ByteTrack retiré à partir de la 0.31)
 opencv-python
 pyyaml          # entrainement/entrainer_identification_joueurs.py
 roboflow        # téléchargement des datasets dans entrainement/notebooks
-rapidocr_onnxruntime  # lecture du tableau de score (modèles OCR inclus, rien à télécharger)
+rapidocr>=3.8.4,<3.9  # lecture du tableau de score (modèles PP-OCRv4 inclus ; ceux de la 3.9+ lisent moins bien les scores)
+onnxruntime     # moteur de rapidocr
 timm            # les trois suivants : PARSeq, lecture des numéros de maillot
 nltk
 pytorch-lightning

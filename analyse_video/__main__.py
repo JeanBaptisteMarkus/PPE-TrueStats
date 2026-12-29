@@ -137,7 +137,7 @@ def moteur_ocr():
     try:
         return creer_ocr()
     except ImportError:
-        attention("rapidocr_onnxruntime n'est pas installé (pip install -r requirements-video.txt), "
+        attention("rapidocr ou onnxruntime n'est pas installé (pip install -r requirements-video.txt), "
                   "tableau de score non lu")
         return None
 

@@ -1,6 +1,6 @@
 """Lecture du tableau de score d'une retransmission par OCR.
 
-RapidOCR (paquet `rapidocr_onnxruntime`, modèles PP-OCR inclus, rien à télécharger) lit le
+RapidOCR (paquet `rapidocr`, modèles PP-OCR inclus, rien à télécharger) lit le
 texte ; texte.py l'interprète. On cherche d'abord sur l'image entière la ligne « période +
 chronomètre » ; ensuite on ne relit que la bande horizontale autour (plus rapide), avec une
 seconde passe sur la bande agrandie si la première n'a pas trouvé les deux scores (un score
@@ -30,9 +30,18 @@ def recouvrement(a, b):
 
 def creer_ocr():
     """Moteur RapidOCR partagé (tableau de score, numéros de maillot). ImportError s'il n'est pas installé."""
-    from rapidocr_onnxruntime import RapidOCR  # import ici : dépendance seulement de ces étapes
+    import onnxruntime  # noqa: F401  (moteur de rapidocr, qui ne l'installe pas lui-même)
+    from rapidocr import RapidOCR  # import ici : dépendance seulement de ces étapes
     # Pas de redimensionnement (sauf image > 1920 px) : les zones lues restent petites, donc rapides
-    return RapidOCR(det_limit_type="max", det_limit_side_len=1920)
+    moteur = RapidOCR(params={"Det.limit_type": "max", "Det.limit_side_len": 1920, "Global.log_level": "error"})
+
+    def ocr(image, **options):
+        """([(boîte, texte, confiance), ...] ou None, None)"""
+        r = moteur(image, **options)
+        if r.boxes is None or r.txts is None:
+            return None, None
+        return list(zip(r.boxes.tolist(), r.txts, r.scores)), None
+    return ocr
 
 
 class LecteurTableau:
