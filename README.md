@@ -12,7 +12,7 @@ The repository also contains a virtual court, where you place players by hand an
 
 - [Run a video analysis](#run-a-video-analysis)
 - [Results](#results)
-- [Tools and data](#tools-and-data)
+- [What we used to build this project](#what-we-used-to-build-this-project)
 - [How the program finds and rates a rebound](#how-the-program-finds-and-rates-a-rebound)
 - [The virtual court](#the-virtual-court)
 - [Code layout](#code-layout)
@@ -273,7 +273,7 @@ The program keeps its detections for the next run in `analyse_video/stubs/`.
 
 </div>
 
-## Tools and data
+## What we used to build this project
 
 | Tool | What it does | Use in TrueStats |
 |---|---|---|
