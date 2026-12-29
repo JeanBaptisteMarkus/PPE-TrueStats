@@ -226,7 +226,7 @@ The program widens the box of the basket by 25% of its width plus one ball diame
 
 1. The ball leaves a player, or is in the air when the video starts.
 2. Within 3 s, the ball rises above the middle of the basket area and enters it. If a player gets the ball first, it is not a shot.
-3. The program then waits up to 1.5 s for the ball to leave the area. The shot is made if the ball leaves through the bottom, within 30% of the basket width from its center.
+3. The program then waits up to 1.5 s for the ball to leave the area. The shot is made if the ball leaves through the bottom, within 30% of the basket width from its center. The program must detect the ball there: a position it guessed between two detections does not count.
 4. The shot is missed if the ball leaves another way, or if a player gets it inside the area.
 
 If the ball stays in the area for more than 1.5 s, or if the program loses it, it ignores the action.
@@ -236,6 +236,8 @@ The shooter is the last player who had the ball. There is one exception: if an o
 ### 4. Assign the rebound
 
 The rebounder is the first player with a confirmed possession after the missed shot, up to 5 s after the ball leaves the basket area.
+
+A rebounder in a crowd can hide the ball with their hands. If the program did not see the ball during the frames that confirm the possession, it searches the next second for the player who holds it: a wrist within 0.6 m of a possible ball, in at least 3 frames. It then compares the brightest part of that player's jersey with the other players to check the team. If another player hides the rebounder at the catch, the program places the rebounder from the first frames where it sees their body, up to 0.5 s later.
 
 The jersey color gives the rebounder's team. With a roster, the program corrects the team if it reads a two-digit number that only one of the two teams has. The rebound is offensive if the rebounder and the shooter are on the same team, and defensive if they are not. If the program does not know the shooter's team, it leaves the type unknown and rates the rebound as defensive.
 
@@ -275,7 +277,8 @@ The program reads the score and the clock on the TV scoreboard, on 5 frames up t
 
 We tuned the thresholds on five clips, so expect errors on other videos.
 
-- **Missed rebounds.** The image has no depth, and a ball that passes behind the net can look like a made shot. In our clip `rebond_1.mp4`, the program sees a made shot and finds no rebound. It also ignores a shot that does not reach the basket area.
+- **Missed rebounds.** The image has no depth, and a ball that passes behind the net can look like a made shot. None of our five clips has a made shot, so we tested that case on computed ball paths only. The program can also count a made shot as missed if it does not see the ball below the net. It ignores a shot that does not reach the basket area.
+- **Hidden ball.** If the rebounder hides the ball, the program dates the catch from the last frame where it saw the ball, if a hand was close to it. If not, it uses the first frame where it sees the ball again, which is late. We tested this search on `rebond_1.mp4` only.
 - **Overlapping players.** The program can give the ball to the wrong player, or count one player twice. In `rebond_2.mp4`, a Pistons player appears in both teams.
 - **Unread jersey numbers.** Numbers can be hidden or misread. In `rebond_2.mp4`, the program reads 14 for JaVale McGee, who wears 34, so the name is missing. It gives players it cannot name the average height and rebounds.
 - **Similar jerseys.** If the two colors are close, the program prints a warning and the teams can be wrong.

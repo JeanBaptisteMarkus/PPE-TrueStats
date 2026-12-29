@@ -33,9 +33,19 @@ from .affichage import (
 )
 from .affichage.terminal import attention, champ, instant, plages, section, tableau, titre
 from .affichage.vue_terrain import dessiner_vue_rebond, etiquette
-from .detection import BallTracker, BasketDetector, CourtKeypointDetector, DetecteurObjets, PoseJoueurs, TeamAssigner, suivre
+from .detection import (
+    BallTracker,
+    BasketDetector,
+    CourtKeypointDetector,
+    DetecteurObjets,
+    PorteurCache,
+    PoseJoueurs,
+    TeamAssigner,
+    suivre,
+    vues_du_ballon,
+)
 from .detection.ball_tracker import CONFIANCE_MIN, IMAGES_PAR_S, TAILLES_IMAGE
-from .equipes import EquipesParCouleur, couper_suivis_echanges
+from .equipes import EquipesParCouleur, couper_suivis_echanges, equipe_au_torse, frame_echange, separer_suivi
 from .geometrie import SuiviCamera, evaluer_rebond, frame_prise, moyennes_joueurs
 from .evenements import (
     BallAcquisitionDetector,
@@ -99,6 +109,28 @@ def enregistrer_frames(video_frames, indices, dossier, prefixe):
         ancien.unlink()
     for idx in indices:
         cv2.imwrite(os.path.join(dossier, f"{prefixe}_{idx:04d}.jpg"), video_frames[idx])
+
+
+def corriger_ballon_cache(rebond, video_frames, trajectoire, vues, player_tracks, player_assignment, possession,
+                          poses, camera):
+    """Remet d'accord le suivi, les équipes, la possession et le ballon avec un rebond trouvé par les poignets.
+
+    Le ballon était perdu de vue : ce que le programme en disait alors (positions, possession) est faux.
+    """
+    revu, fin = min(rebond.ballon_cache), max(rebond.ballon_cache)
+    derniere_vue = max((f for f in vues if f < revu), default=-1)
+    equipe = equipe_au_torse(video_frames, sorted(rebond.ballon_cache), rebond.joueur, player_tracks,
+                             player_assignment, poses)
+    if equipe is not None and equipe != rebond.equipe:
+        # Le suivi est passé d'un adversaire au rebondeur pendant la mêlée
+        echange = frame_echange(player_tracks, rebond.joueur, max(0, derniere_vue), revu, camera.mouvement)
+        rebond.joueur = separer_suivi(player_tracks, player_assignment, rebond.joueur, echange, equipe)
+        rebond.equipe = equipe
+        rebond.offensif = None if rebond.tir.equipe is None else equipe == rebond.tir.equipe
+    for f in range(derniere_vue + 1, fin + 1):
+        trajectoire.pop(f, None)
+        possession[f] = rebond.joueur if f >= rebond.frame else -1
+    trajectoire.update(rebond.ballon_cache)
 
 
 def moteur_ocr():
@@ -258,6 +290,10 @@ def valeurs_des_rebonds(rebonds, video_frames, player_tracks, court_keypoints, p
             contestataires = [etiquette(r, i, numeros) for i in sorted(r.contestataires)]
             champ("Adversaires proches", f"{len(s.adversaires_1m) - len(contestataires)} à moins de 1 m, "
                                          f"{len(s.adversaires_2m) + len(contestataires)} entre 1 et 2 m")
+            au_contact = [etiquette(r, int(a.id.removeprefix("suivi_")), numeros) for a in s.adversaires_1m]
+            au_contact = [nom for nom in au_contact if nom not in contestataires]
+            if au_contact:
+                champ("Au contact (< 1 m)", ", ".join(au_contact))
             champ("Rebond contesté", f"main près du ballon : {', '.join(contestataires)} (compte comme à moins de 1 m)"
                   if contestataires else "aucune main d'un adversaire entre 1 et 2 m près du ballon")
             ligne["Contestataires"] = " ".join(contestataires)
@@ -342,8 +378,13 @@ def main(input_video_path=config.VIDEO_PAR_DEFAUT, utiliser_cache=True, attribut
     for libelle, suivis in (("Joueurs", player_tracks), ("Arbitres", arbitres)):
         champ(libelle, f"{sum(map(len, suivis)) / len(suivis):.1f} par image en moyenne")
     champ("Ballon", f"suivi sur {len(trajectoire)} images sur {len(frames_ballon)} analysées")
-    ball_tracks = [{1: {"bbox": trajectoire[f]}} if f in trajectoire else {} for f in range(len(video_frames))]
-    ball_tracks = ball_tracker.interpolate_ball_positions(ball_tracks)
+    vues = vues_du_ballon(trajectoire, personnes, frames_ballon)
+
+    def ballon_par_frame():
+        return ball_tracker.interpolate_ball_positions(
+            [{1: {"bbox": trajectoire[f]}} if f in trajectoire else {} for f in range(len(video_frames))])
+
+    ball_tracks = ballon_par_frame()
 
     section("Étape 3/3 : analyse du jeu")
     if attribution == "modele":
@@ -380,9 +421,6 @@ def main(input_video_path=config.VIDEO_PAR_DEFAUT, utiliser_cache=True, attribut
     ball_acquisition = retirer_possessions_en_vol(
         ball_acquisition, ball_positions, diametre_ballon(ball_tracks), fps,
         decalage=detecteur_possession.min_frames - 1, mouvement=camera.mouvement)
-    pass_and_interception_detector = PassAndInterceptionDetector()
-    passes = pass_and_interception_detector.detect_passes(ball_acquisition, player_assignment)
-    interceptions = pass_and_interception_detector.detect_interceptions(ball_acquisition, player_assignment)
 
     # --- Tirs et rebonds ---------------------------------------------------
     paniers = paniers_par_frame(basket_detections, ball_positions)
@@ -390,7 +428,20 @@ def main(input_video_path=config.VIDEO_PAR_DEFAUT, utiliser_cache=True, attribut
         attention("aucun panier détecté dans la vidéo, tirs et rebonds non détectables")
 
     detecteur = DetecteurTirs(fps, diametre_ballon(ball_tracks))
-    tirs, rebonds = detecteur.detecter(ball_positions, ball_acquisition, paniers, player_assignment)
+    tirs, rebonds = detecteur.detecter(
+        ball_positions, ball_acquisition, paniers, player_assignment, vues=vues,
+        porteur_cache=PorteurCache(trajectoire, candidats, personnes, frames_ballon, player_tracks, poses, fps))
+    for rebond in rebonds:
+        if rebond.ballon_cache:
+            corriger_ballon_cache(rebond, video_frames, trajectoire, vues, player_tracks, player_assignment,
+                                  ball_acquisition, poses, camera)
+    if any(rebond.ballon_cache for rebond in rebonds):
+        ball_tracks = ballon_par_frame()
+        ball_positions = positions_ballon(ball_tracks)
+
+    pass_and_interception_detector = PassAndInterceptionDetector()
+    passes = pass_and_interception_detector.detect_passes(ball_acquisition, player_assignment)
+    interceptions = pass_and_interception_detector.detect_interceptions(ball_acquisition, player_assignment)
 
     for tir in tirs:
         tireur = (f"suivi n° {tir.tireur} ({nom_equipe(tir.equipe, noms_equipes)})" if tir.tireur is not None

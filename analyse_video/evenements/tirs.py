@@ -10,9 +10,12 @@ Règle, frame par frame (coordonnées image, y vers le bas) :
    Une passe est attrapée avant, ou ne monte pas assez ;
 3. issue : le tir est réussi si le ballon ressort de la zone par le bas, dans sa
    partie centrale (il passe dans le cercle). Il est raté s'il en ressort par un
-   autre côté, ou si un joueur le récupère dans la zone ;
+   autre côté, ou si un joueur le récupère dans la zone. Seule une vraie vue du ballon
+   compte : une position interpolée ne prouve pas qu'il est passé dans le cercle ;
 4. rebond : première récupération du ballon après un tir raté, dans les
    DUREE_REBOND_MAX secondes. Offensif si le rebondeur est de l'équipe du tireur.
+   Si le ballon n'a pas été vu pendant cette récupération, il est caché dans les mains
+   de quelqu'un : on cherche qui (voir detection/ballon_cache.py).
 
 La zone du panier est le cadre détecté par le modèle (panneau + cercle pour
 panier.pt), élargi d'une marge proportionnelle à sa largeur plus un diamètre de
@@ -23,8 +26,11 @@ Limites : vue 2D (un ballon qui passe devant ou derrière le cercle peut être
 mal jugé) ; un « air ball » qui n'approche pas du panier n'est pas compté comme
 un tir.
 """
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, field
 from typing import Optional
+
+from .ball_acquisition_detector import DUREE_POSSESSION_MIN
 
 DUREE_VOL_MAX = 3.0      # s entre le départ du ballon et son arrivée au panier
 DUREE_ISSUE_MAX = 1.5    # s pour que le ballon ressorte de la zone du panier
@@ -52,6 +58,7 @@ class Rebond:
     equipe: Optional[int]
     offensif: Optional[bool]    # None si l'équipe du tireur ou du rebondeur est inconnue
     tir: Tir
+    ballon_cache: dict = field(default_factory=dict)  # {frame: boîte} du ballon revu dans les mains du rebondeur
 
 
 def zone_panier(cadre, diametre_ballon=0.0, marge=MARGE_ZONE):
@@ -75,30 +82,34 @@ class DetecteurTirs:
         self.frames_rebond = max(1, round(duree_rebond_max * fps))
         self.frames_contact = DUREE_CONTACT_MAX * fps
         self.frames_tireur = round(RECHERCHE_TIREUR * fps)
+        self.decalage = max(1, math.ceil(DUREE_POSSESSION_MIN * fps)) - 1  # de la prise à la confirmation
 
-    def detecter(self, ball_positions, possession, paniers, equipes=None):
+    def detecter(self, ball_positions, possession, paniers, equipes=None, vues=None, porteur_cache=None):
         """Retourne (tirs, rebonds).
 
         ball_positions[t] : centre (x, y) du ballon ou (None, None)
         possession[t]     : id du porteur ou -1
         paniers[t]        : cadre (x1, y1, x2, y2) du panier ou None
         equipes[t]        : {id de suivi: équipe} (facultatif)
+        vues              : frames où le ballon est vraiment vu (défaut : toutes)
+        porteur_cache     : fonction dernière frame où le ballon est vu -> (id, {frame: boîte}, prise) ou None
         """
         n = len(ball_positions)
         equipes = equipes or [{}] * n
+        vues = set(range(n)) if vues is None else vues
         tirs, rebonds = [], []
         t = 0
         while t < n:
             depart = self._prochain_depart(possession, t)
             if depart is None:
                 break
-            tir = self._suivre_tir(ball_positions, possession, paniers, equipes, depart)
+            tir = self._suivre_tir(ball_positions, possession, paniers, equipes, depart, vues)
             if tir is None:
                 t = depart + 1
                 continue
             tirs.append(tir)
             if not tir.reussi:
-                rebond = self._chercher_rebond(possession, equipes, tir)
+                rebond = self._chercher_rebond(possession, equipes, tir, vues, porteur_cache)
                 if rebond:
                     rebonds.append(rebond)
             t = tir.fin + 1
@@ -129,7 +140,7 @@ class DetecteurTirs:
                     break
         return dernier, equipe
 
-    def _suivre_tir(self, ball_positions, possession, paniers, equipes, depart):
+    def _suivre_tir(self, ball_positions, possession, paniers, equipes, depart, vues):
         n = len(ball_positions)
         tireur, equipe = self._tireur(possession, equipes, depart)
 
@@ -154,7 +165,7 @@ class DetecteurTirs:
         for t in range(arrivee + 1, min(n, arrivee + self.frames_issue + 1)):
             if possession[t] != -1:
                 return Tir(depart, tireur, equipe, arrivee, t, reussi=False)
-            if ball_positions[t][0] is None or paniers[t] is None:
+            if t not in vues or ball_positions[t][0] is None or paniers[t] is None:
                 continue
             zone = zone_panier(paniers[t], self.diametre_ballon)
             if _dans(ball_positions[t], zone):
@@ -166,12 +177,18 @@ class DetecteurTirs:
             return Tir(depart, tireur, equipe, arrivee, t, reussi=reussi)
         return None  # issue inconnue (ballon perdu de vue) : on ne compte rien
 
-    def _chercher_rebond(self, possession, equipes, tir):
-        n = len(possession)
-        for t in range(tir.arrivee, min(n, tir.fin + self.frames_rebond + 1)):
-            if possession[t] != -1:
-                joueur = possession[t]
-                equipe = equipes[t].get(joueur)
-                offensif = None if equipe is None or tir.equipe is None else equipe == tir.equipe
-                return Rebond(t, joueur, equipe, offensif, tir)
-        return None
+    def _chercher_rebond(self, possession, equipes, tir, vues, porteur_cache):
+        fin = min(len(possession), tir.fin + self.frames_rebond + 1)
+        t = next((t for t in range(tir.arrivee, fin) if possession[t] != -1), None)
+        joueur, boites = (None if t is None else possession[t]), {}
+        if porteur_cache is not None and (t is None or vues.isdisjoint(range(t - self.decalage, t + 1))):
+            derniere_vue = max((v for v in vues if v < (fin if t is None else t)), default=tir.arrivee)
+            cache = porteur_cache(max(derniere_vue, tir.arrivee))
+            if cache is not None:
+                joueur, boites, prise = cache
+                t = min(prise + self.decalage, len(possession) - 1)
+        if t is None:
+            return None
+        equipe = equipes[max(boites, default=t)].get(joueur)
+        offensif = None if equipe is None or tir.equipe is None else equipe == tir.equipe
+        return Rebond(t, joueur, equipe, offensif, tir, boites)

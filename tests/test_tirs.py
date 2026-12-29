@@ -181,3 +181,61 @@ def test_defenseur_au_contact_n_est_pas_le_tireur(contact, tireur, offensif):
     tirs, rebonds = detecter(positions, possession)
     assert [t.tireur for t in tirs] == [tireur]
     assert [(r.joueur, r.offensif) for r in rebonds] == [(8, offensif)]
+
+
+def detecter_vues(positions, possession, vues, porteur_cache=None):
+    n = len(positions)
+    return DetecteurTirs(FPS, diametre_ballon=12).detecter(
+        positions, possession, [PANIER] * n, [EQUIPES] * n, vues=vues, porteur_cache=porteur_cache)
+
+
+def tir_puis_chute():
+    """Tir de 7, ballon sous le cercle au centre (images 50 à 63), puis possession de 9."""
+    return scenario([
+        (7, tenu((300, 350))),
+        (-1, vol((300, 330), CERCLE, 30)),
+        (-1, [(610, 140 + 10 * k) for k in range(1, 15)]),
+        (9, tenu((610, 400))),
+    ])
+
+
+def test_sortie_interpolee_n_est_pas_un_tir_reussi():
+    positions, possession = tir_puis_chute()
+    assert detecter_vues(positions, possession, set(range(84)))[0][0].reussi
+    tirs, rebonds = detecter_vues(positions, possession, set(range(52)) | set(range(64, 84)))
+    assert not tirs[0].reussi and rebonds[0].joueur == 9
+
+
+def test_tir_reussi_revu_sous_le_filet():
+    positions, possession = tir_puis_chute()
+    assert detecter_vues(positions, possession, set(range(52)) | {61, 62})[0][0].reussi
+
+
+def test_ballon_cache_change_le_rebondeur():
+    positions, possession = tir_puis_chute()
+    appels = []
+
+    def porteur(derniere_vue):
+        appels.append(derniere_vue)
+        return 8, {70: [600, 390, 620, 410], 72: [600, 390, 620, 410]}, 60
+
+    _, rebonds = detecter_vues(positions, possession, set(range(52)), porteur)
+    assert appels == [51]
+    r = rebonds[0]
+    assert (r.joueur, r.offensif, r.frame) == (8, True, 66) and set(r.ballon_cache) == {70, 72}
+
+
+def test_ballon_vu_pendant_la_prise_pas_de_recherche():
+    positions, possession = tir_puis_chute()
+
+    def porteur(derniere_vue):
+        raise AssertionError("recherche inutile")
+
+    _, rebonds = detecter_vues(positions, possession, set(range(52)) | {64}, porteur)
+    assert rebonds[0].joueur == 9
+
+
+def test_ballon_cache_non_trouve_garde_la_possession():
+    positions, possession = tir_puis_chute()
+    _, rebonds = detecter_vues(positions, possession, set(range(52)), lambda f: None)
+    assert rebonds[0].joueur == 9 and rebonds[0].ballon_cache == {}

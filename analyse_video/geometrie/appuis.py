@@ -17,6 +17,7 @@ CONFIANCE_CORPS = 0.5    # épaules et hanches
 SEMELLE = 0.045          # des chevilles au sol, en part de la hauteur du cadre
 MARGE_CADRE = 0.08       # du sol au bas du cadre, en part de la hauteur du cadre
 ECART_CADRES = 0.35      # écart maximal entre le cadre du suivi et celui du squelette, en part de la hauteur
+CORRECTION_MAX = 0.35    # remontée maximale des pieds, en part du cadre : au-delà, ce sont des bras levés
 MIN_REFERENCES = 3       # joueurs bien visibles nécessaires pour estimer une hauteur habituelle
 
 
@@ -71,5 +72,7 @@ def points_au_sol(cadres, pose, H):
             y = sous(x, points[EPAULES, 1].mean(), ratios_epaules)
         else:
             y = sous(x, y1, ratios_cadres)
+        if bas - y > CORRECTION_MAX * (y2 - y1):
+            x, y = (x1 + x2) / 2, bas
         sols[i] = (float(x), float(min(bas, y)))
     return sols

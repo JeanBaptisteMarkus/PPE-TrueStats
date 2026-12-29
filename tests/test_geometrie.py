@@ -214,3 +214,18 @@ def test_rebondeur_qui_saute_garde_ses_adversaires_proches():
     assert avec.positions[1] == pytest.approx(vers_demi_terrain(*places[1], True), abs=0.1)
     assert [a.id for a in avec.situation.adversaires_1m] == ["suivi_2"]
     assert np.hypot(*np.subtract(sans.positions[1], avec.positions[1])) > 0.5
+
+
+@pytest.mark.parametrize("premiere_vue, place", [(15, True), (28, False)])
+def test_rebondeur_cache_a_la_prise(premiere_vue, place):
+    """Caché derrière un adversaire à la prise (frame 8), il est placé dès qu'on le voit, dans la demi-seconde."""
+    places, _, tracks, assignation, kps = scene_video()
+    for f in range(min(premiere_vue, len(tracks))):
+        tracks[f].pop(1)
+    rebond = Rebond(frame=20, joueur=1, equipe=1, offensif=False, tir=None)
+    r = evaluer_rebond(rebond, tracks, kps, assignation, 30, 12, 200, 5.0)
+    assert (r.valeur is not None) is place
+    if place:
+        assert r.positions[1] == pytest.approx(vers_demi_terrain(*places[1], True), abs=0.1)
+    else:
+        assert "rebondeur" in r.remarque

@@ -72,3 +72,11 @@ def test_joueur_entoure_deux_fois():
     assert ignores(dedans, {3, 4}, {1: 1, 2: 2}) == set()      # un adversaire
     assert ignores(dedans, frames, {1: 1, 2: 1}) == set()      # suivi tout du long : un vrai coéquipier
     assert ignores(a_cote, {3, 4}, {1: 1, 2: 1}) == set()
+
+
+def test_bras_leves_sans_squelette_ne_deplacent_pas_les_pieds():
+    """Les bras levés allongent le cadre vers le haut : les pieds restent en bas."""
+    cadres, (boites, squelettes) = scene()
+    cadres[5][1] -= 200
+    x, y = points_au_sol(cadres, (boites[:4], squelettes[:4]), H)[5]
+    assert x == pytest.approx(1100) and y == pytest.approx(600, abs=20)

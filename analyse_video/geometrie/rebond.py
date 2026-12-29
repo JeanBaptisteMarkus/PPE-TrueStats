@@ -32,7 +32,7 @@ from terrain_virtuel.calcul_rebond import valeur_rebond
 from terrain_virtuel.joueurs import Joueur
 from terrain_virtuel.situation import SituationRebond, analyser_situation
 
-from .appuis import points_au_sol
+from .appuis import associer, points_au_sol
 from .contestation import mains_pres_du_ballon
 from .sauts import DUREE_MAX, prolonger, trouver_saut
 from .terrain import (
@@ -53,6 +53,7 @@ RECHERCHE_ANCRE_S = 3.0     # distance max (s) entre une frame du rebond et l'an
 POSES_PAR_S = 20            # squelettes calculés par seconde autour de la prise du ballon
 MARGE_HORS_TERRAIN = 1.0    # m : un joueur projeté plus loin hors du terrain est jugé mal placé
 DISTANCE_DOUBLON = 1.0      # m : deux suivis successifs de la même équipe plus proches que ça = même joueur
+ATTENTE_REBONDEUR_S = 0.5    # s : un rebondeur caché à la prise est placé dès qu'il est visible, dans ce délai
 PART_DOUBLON = 0.6          # part d'un cadre contenue dans un autre à partir de laquelle il fait double emploi
 TEMPS_RESTANT_DEFAUT = 720  # s : sans --temps, on se place hors fin de match (pas de bonus « clutch »)
 
@@ -288,6 +289,17 @@ def evaluer_rebond(rebond, player_tracks, court_keypoints, player_assignment, fp
         precises, _ = positions_terrain(frames_poses, player_tracks, court_keypoints,
                                         resultat.panier_a_droite, fps, camera, poses)
         positions.update(precises)
+    if rebond.joueur not in positions:  # caché derrière un autre joueur au moment de la prise
+        visibles = [f for f in range(prise, min(n, prise + round(ATTENTE_REBONDEUR_S * fps) + 1))
+                    if rebond.joueur in player_tracks[f]]
+        if poses is not None:  # sans squelette, ses bras levés fausseraient la position de ses pieds
+            visibles = [f for f in visibles if rebond.joueur in associer(
+                {i: j["bbox"] for i, j in player_tracks[f].items()}, poses(f)[0])] or visibles
+        visibles = visibles[:demi + 1]
+        ensuite, _ = positions_terrain(visibles, player_tracks, court_keypoints, resultat.panier_a_droite, fps,
+                                       camera, poses)
+        if rebond.joueur in ensuite:
+            positions[rebond.joueur] = ensuite[rebond.joueur]
     if rebond.joueur not in positions:
         resultat.remarque = "rebondeur non placé sur le terrain"
         return resultat
