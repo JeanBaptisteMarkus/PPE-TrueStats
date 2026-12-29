@@ -4,9 +4,10 @@ Repère du terrain complet (en mètres), vu depuis la caméra de diffusion :
 - x le long du terrain, de 0 (ligne de fond de gauche) à LONGUEUR (ligne de fond de droite) ;
 - y en largeur, de 0 (ligne de touche du fond de l'image) à LARGEUR (ligne de touche côté caméra).
 
-Les numéros des repères sont ceux du modèle `court_keypoint.pt` (dataset Roboflow
-« NBA court keypoint detection »). Leur position a été vérifiée sur les 80 images annotées
-du dataset : après homographie, les repères tombent à 2 cm près (médiane) de ces coordonnées.
+Les numéros des repères sont ceux du modèle `court_keypoints.pt` du projet basketball_analysis
+(dataset Roboflow « basketball-court-detection-2 », 33 repères). Son auteur a vérifié les
+positions sur le dataset : à 10 cm près environ (médiane), sauf les deux paniers (6 et 26),
+qui ne sont pas au sol et ne servent donc pas à l'homographie.
 """
 import cv2
 import numpy as np
@@ -16,30 +17,37 @@ LARGEUR = 15.24           # 50 ft
 LANCER_FRANC = 5.79       # ligne des lancers francs, depuis la ligne de fond (19 ft)
 RAQUETTE = (5.18, 10.06)  # bords de la raquette en largeur (16 ft de large, centrée)
 CORNER_3PTS = (0.91, 14.33)  # lignes droites du tir à 3 points, à 3 ft des lignes de touche
-REPERE_TOUCHE = 8.65      # repères 2 à 5 : sur les lignes de touche, à cette distance des lignes de fond
+REPERE_TOUCHE = 8.53      # marques sur les lignes de touche, à 28 ft des lignes de fond
 DISTANCE_PANIER = 1.6     # centre du panier, depuis la ligne de fond
+RAYON_3PTS = 7.24         # 23.75 ft
+MILIEU = LARGEUR / 2
+# x où l'arc à 3 points rejoint les lignes droites des corners
+RACCORD_3PTS = DISTANCE_PANIER + (RAYON_3PTS ** 2 - (MILIEU - CORNER_3PTS[0]) ** 2) ** 0.5
 
-REPERES_TERRAIN = {
-    0: (LONGUEUR / 2, 0.0), 1: (LONGUEUR / 2, LARGEUR),          # ligne médiane
-    2: (LONGUEUR - REPERE_TOUCHE, 0.0), 3: (REPERE_TOUCHE, 0.0),    # lignes de touche
-    4: (REPERE_TOUCHE, LARGEUR), 5: (LONGUEUR - REPERE_TOUCHE, LARGEUR),
-    # panier de droite : ligne de fond (du fond de l'image vers la caméra) et lancer franc
-    6: (LONGUEUR, 0.0), 7: (LONGUEUR, CORNER_3PTS[0]), 8: (LONGUEUR, RAQUETTE[0]),
-    9: (LONGUEUR - LANCER_FRANC, RAQUETTE[0]), 10: (LONGUEUR - LANCER_FRANC, RAQUETTE[1]),
-    11: (LONGUEUR, RAQUETTE[1]), 12: (LONGUEUR, CORNER_3PTS[1]), 13: (LONGUEUR, LARGEUR),
-    # panier de gauche : symétrique
-    14: (0.0, 0.0), 15: (0.0, CORNER_3PTS[0]), 16: (0.0, RAQUETTE[0]),
-    17: (LANCER_FRANC, RAQUETTE[0]), 18: (LANCER_FRANC, RAQUETTE[1]),
-    19: (0.0, RAQUETTE[1]), 20: (0.0, CORNER_3PTS[1]), 21: (0.0, LARGEUR),
+_GAUCHE = {
+    # ligne de fond, du fond de l'image vers la caméra
+    0: (0.0, 0.0), 1: (0.0, CORNER_3PTS[0]), 2: (0.0, RAQUETTE[0]),
+    3: (0.0, RAQUETTE[1]), 4: (0.0, CORNER_3PTS[1]), 5: (0.0, LARGEUR),
+    7: (RACCORD_3PTS, CORNER_3PTS[0]), 8: (RACCORD_3PTS, CORNER_3PTS[1]),
+    # ligne des lancers francs
+    9: (LANCER_FRANC, RAQUETTE[0]), 10: (LANCER_FRANC, MILIEU), 11: (LANCER_FRANC, RAQUETTE[1]),
+    # marques sur les lignes de touche, sommet de l'arc à 3 points
+    12: (REPERE_TOUCHE, 0.0), 14: (REPERE_TOUCHE, LARGEUR), 13: (DISTANCE_PANIER + RAYON_3PTS, MILIEU),
 }
-REPERES_PANIER_DROITE = set(range(6, 14))
-REPERES_PANIER_GAUCHE = set(range(14, 22))
-# Repères visibles quand la caméra filme une moitié de terrain : ligne médiane, lignes de
-# touche de cette moitié, panier de cette moitié. Le modèle confond parfois les numéros des
-# deux paniers ; une caméra de diffusion ne voit jamais les deux raquettes à la fois.
+_MEDIANE = {15: (LONGUEUR / 2, 0.0), 16: (LONGUEUR / 2, MILIEU), 17: (LONGUEUR / 2, LARGEUR)}
+# repère de la moitié droite -> son symétrique à gauche
+_SYMETRIQUE = {27: 0, 28: 1, 29: 2, 30: 3, 31: 4, 32: 5, 24: 7, 25: 8,
+               21: 9, 22: 10, 23: 11, 18: 12, 19: 13, 20: 14}
+_DROITE = {d: (LONGUEUR - _GAUCHE[g][0], _GAUCHE[g][1]) for d, g in _SYMETRIQUE.items()}
+
+REPERES_TERRAIN = {**_GAUCHE, **_MEDIANE, **_DROITE}
+REPERES_PANIER_DROITE = set(_DROITE)
+REPERES_PANIER_GAUCHE = set(_GAUCHE)
+# Repères visibles quand la caméra filme une moitié de terrain. Si le modèle confond les
+# numéros des deux paniers, ceux de l'autre moitié sont ignorés.
 REPERES_MOITIE = {
-    True: {0, 1, 2, 5} | REPERES_PANIER_DROITE,   # panier de droite
-    False: {0, 1, 3, 4} | REPERES_PANIER_GAUCHE,  # panier de gauche
+    True: set(_MEDIANE) | REPERES_PANIER_DROITE,   # panier de droite
+    False: set(_MEDIANE) | REPERES_PANIER_GAUCHE,  # panier de gauche
 }
 
 SEUIL_RANSAC = 0.5       # m : un repère projeté à plus de 50 cm de sa place est jugé faux

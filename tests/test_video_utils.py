@@ -52,7 +52,52 @@ def test_aucun_ballon_detecte_ne_plante_pas():
     pytest.importorskip("ultralytics")
     pytest.importorskip("supervision")
     from analyse_video.detection.ball_tracker import BallTracker
-    tracker = BallTracker.__new__(BallTracker)  # sans charger de modèle
+    tracker = BallTracker()
     assert tracker.interpolate_ball_positions([{}, {}, {}]) == [{}, {}, {}]
     partiel = tracker.interpolate_ball_positions([{}, {1: {"bbox": [0, 0, 2, 2]}}, {}])
     assert all(f[1]["bbox"] == [0, 0, 2, 2] for f in partiel)
+
+
+def boite(x, y, confiance, r=10):
+    return [x - r, y - r, x + r, y + r, confiance]
+
+
+def test_trajectoire_prefere_un_ballon_peu_sur_mais_plausible():
+    pytest.importorskip("ultralytics")
+    from analyse_video.detection import BallTracker
+    frames_ballon = range(20)
+    joueur = [600, 300, 660, 480]
+    candidats = {f: np.array([boite(100 + 8 * f, 200, 0.2),    # ballon en vol, peu sûr
+                              boite(900, 350, 0.8),            # crâne d'un spectateur, immobile
+                              boite(630, 310, 0.8)])           # crâne d'un joueur
+                 for f in frames_ballon}
+    candidats[7] = np.empty((0, 5))                            # ballon caché
+    candidats[12] = np.array([boite(500, 600, 0.9)])           # fausse détection isolée, trop loin
+    trouve = BallTracker().trajectoire(candidats, {f: [joueur] for f in frames_ballon}, frames_ballon, fps=30)
+    assert sorted(trouve) == [f for f in frames_ballon if f not in (7, 12)]
+    assert all((b[0] + b[2]) / 2 == 100 + 8 * f for f, b in trouve.items())
+
+
+def test_trajectoire_sans_detection():
+    pytest.importorskip("ultralytics")
+    from analyse_video.detection import BallTracker
+    vide = {f: np.empty((0, 5)) for f in range(3)}
+    assert BallTracker().trajectoire(vide, {f: [] for f in range(3)}, range(3), fps=30) == {}
+
+
+def test_suivi_garde_l_id_et_ecarte_les_suivis_courts():
+    pytest.importorskip("ultralytics")
+    from analyse_video.detection import suivre
+    fixe, bref = [100, 100, 150, 250, 0.9], [600, 100, 650, 250, 0.9]
+    frames_boites = [np.array([[*np.add(fixe[:4], 2 * t), 0.9]] + ([bref] if t < 3 else [])) for t in range(10)]
+    frames_boites.append(np.empty((0, 5)))
+    tracks = suivre(frames_boites, min_frames=5)
+    assert len({i for f in tracks for i in f}) == 1 and len(tracks[9]) == 1 and tracks[10] == {}
+
+
+def test_arbitres_drawer_ne_modifie_pas_les_frames_d_entree():
+    pytest.importorskip("cv2")
+    from analyse_video.affichage import ArbitresDrawer
+    entree = frames(2)
+    sortie = ArbitresDrawer().draw(entree, [{1: {"bbox": [60, 20, 80, 80]}}, {}])
+    assert entree[0].sum() == 0 and sortie[0].sum() > 0 and sortie[1].sum() == 0

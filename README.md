@@ -1,158 +1,327 @@
-# True Stats: Basketball Rebound Analysis
+# TrueStats
 
-## Overview
+TrueStats finds rebounds in basketball videos and rates how hard each one was to win. You give it a short clip from an NBA broadcast. It detects the missed shot, finds the player who took the rebound, and computes a value between 0.7 (easy) and 1.3 (very contested). If it can read the player's jersey number, it also gives the name.
 
-This project (PPE, ECE ING4) analyzes and evaluates basketball rebounds using data-driven methods. The main objective is an algorithm that rates how hard a rebound was to win, based on player positions, distances, heights, rebounding stats and game context.
+The repository also contains a virtual court, where you place players by hand and get the same rating. We built the project for our fourth-year engineering project (PPE) at ECE. The code, the terminal output and the file names are in French.
 
-The project has two components:
-- **Virtual court + rebound value algorithm** (`terrain_virtuel/`): players are positioned by hand on a virtual half court, the user picks the rebounder, and the algorithm computes a rebound value between 0.7 (easy) and 1.3 (heavily contested). This part is functional.
-- **Video analysis** (`analyse_video/`): a YOLO-based pipeline that detects players, ball, court and basket in real footage, tracks possession, detects shots and rebounds, places the players in court meters and computes **the value of each rebound with the same algorithm**. This part is **in development**: players are not identified yet, so their height and rebounding stats are league averages (see the limitations below).
+## Run a video analysis
 
-## Project structure
+### Requirements
 
-```
-PPE-TrueStats/
-├── terrain_virtuel/          Virtual court (python -m terrain_virtuel)
-│   ├── config.py             Court dimensions, basket position, radii, file paths
-│   ├── joueurs.py            Joueur class, NBA teams, CSV loading
-│   ├── situation.py          Geometry of a rebound situation (nearby opponents, ratio, distance)
-│   ├── calcul_rebond.py      Rebound value algorithm (offensive / defensive)
-│   ├── export.py             Excel export (one row per situation)
-│   └── interface/            GUI: context window (tkinter), court drawing, drag & drop,
-│                             substitutions, "Valider" button (matplotlib)
-├── analyse_video/            Video pipeline (python -m analyse_video)
-│   ├── config.py             Paths to models, videos, caches
-│   ├── detection/            YOLO perception: players, ball, court keypoints, basket
-│   ├── equipes/              Team assignment by jersey color (works for any game)
-│   ├── evenements/           Game logic (numpy only): possession, passes, interceptions, rebounds
-│   ├── geometrie/            Court keypoints -> homography -> positions in meters, rebound value
-│   ├── tableau/              Score and game clock read on the broadcast scoreboard (OCR)
-│   ├── affichage/            OpenCV drawing of the annotated output video
-│   ├── utils/                Bounding boxes, video I/O, pickle caches
-│   └── models/               YOLO weights (*.pt, not versioned, see models/README.md)
-├── entrainement/             YOLO training scripts and notebooks (kaggle/: GPU training of the 4 models)
-├── experimentations/         Earlier prototypes (sigmoid formula, random forest)
-├── data/
-│   ├── joueurs_nba.csv           300 NBA players (ID, team, name, height cm, rebounds/game)
-│   └── joueurs_celtics_bucks.csv 18 players used by the video identification model
-├── tests/                    pytest suite
-├── requirements.txt          Virtual court dependencies
-└── requirements-video.txt    Video analysis dependencies (YOLO, OpenCV, OCR…)
-```
+- Windows 10 or 11, macOS or Linux.
+- [Git](https://git-scm.com/downloads) and Python 3.13. On Windows and macOS, use the installer at the bottom of the [Python 3.13.17 page](https://www.python.org/downloads/release/python-31317/). On a Mac with an Intel processor, install [Python 3.12.10](https://www.python.org/downloads/release/python-31210/): PyTorch, the library that runs the models, has no version for Python 3.13 there. To check your Mac, open the Apple menu, then *About This Mac*.
+- About 3 GB of disk space.
+- An internet connection for the installation and the first run.
+- Enough memory for the clip: the program loads the whole video, or about 2.7 MB per 720p frame. Cut long videos into clips of a few seconds.
 
-## Installation
+You do not need a graphics card.
+
+### 1. Install
+
+This README describes the `feat/modeles-basketball-analysis` branch. Open a terminal (PowerShell on Windows, Terminal on macOS and Linux) and download it:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt            # virtual court only
-pip install -r requirements-video.txt      # + video analysis
+git clone --single-branch --branch feat/modeles-basketball-analysis https://github.com/JeanBaptisteMarkus/PPE-TrueStats.git
+cd PPE-TrueStats
 ```
 
-tkinter ships with Python; on Debian/Ubuntu install it with `sudo apt install python3-tk`.
+On Windows, choose a folder with a short path and no accents, such as `C:\projects`. OpenCV, the library that saves the images, can fail on a path with accents.
 
-## Usage
+Then follow the steps for your system. They create a virtual environment, a folder that keeps the packages of this project apart from the others, and install the packages in it.
 
-### Virtual court
+**Windows (PowerShell)**
+
+```powershell
+py -3.13 -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements-video.txt
+```
+
+If PowerShell refuses to run `Activate.ps1`, allow scripts in this window and activate again:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.venv\Scripts\Activate.ps1
+```
+
+If Python later reports a missing DLL when it loads `torch`, install the [Microsoft Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+
+**macOS, Apple Silicon (M1 or later)**
+
+```bash
+python3.13 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-video.txt
+```
+
+**macOS, Intel processor**
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-video.txt "numpy<2"
+```
+
+On both types of Mac, if you installed Python from python.org, open the `Python 3.13` (or `3.12`) folder in *Applications* and double-click `Install Certificates.command`. Without it, the model download can stop with the error `CERTIFICATE_VERIFY_FAILED`.
+
+**Linux**
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements-video.txt
+```
+
+The first `pip` command installs the CPU version of PyTorch. Without it, `pip` downloads several gigabytes of NVIDIA packages. Windows and macOS get the CPU version by default.
+
+The commands below are the same on the three systems. Run them from the `PPE-TrueStats` folder, with the virtual environment active: `(.venv)` appears at the start of the line. If you open a new terminal, activate it again with `.venv\Scripts\Activate.ps1` on Windows or `source .venv/bin/activate` on macOS and Linux.
+
+### 2. Get the models
+
+A model is a file of trained weights that recognizes objects in an image. The analysis needs five of them. The repository includes `panier.pt`, our own model, which detects the basket. This command downloads the other four, about 110 MB in total:
+
+```bash
+python -m analyse_video.telecharger_modeles
+```
+
+It checks each file against a known SHA-256 fingerprint and puts it in `analyse_video/models/`. You have nothing to copy, and you only need to run it once.
+
+To train `panier.pt` again, use [`kaggle_panier.py`](entrainement/kaggle/kaggle_panier.py) (see the [guide in French](entrainement/kaggle/README.md)).
+
+### 3. Get a video
+
+The repository does not include the videos on this branch. Create the folder for them:
+
+```bash
+mkdir analyse_video/input_videos
+```
+
+Download our test clip [`video8.mp4`](https://github.com/JeanBaptisteMarkus/PPE-TrueStats/raw/dev_analyse_vid%C3%A9o/basketball_analysis/input_videos/video8.mp4) and move it to this folder. You can also use your own clip. It should show the shot, the basket, the rebound and the court lines around them.
+
+### 4. Create the roster
+
+The roster links a jersey number to a player's name, height and rebounds per game. This command creates `data/effectifs/mil_bos_2025-26.csv` from NBA.com, and replaces the file if it exists:
+
+```bash
+python -m analyse_video.identification.creer_effectif --equipes MIL BOS --saison 2025-26
+```
+
+Use the season of the game in your video. This step is optional: without a roster, the program gives each player the average height and rebounds of the players in `data/joueurs_nba.csv`.
+
+### 5. Run the analysis
+
+```bash
+python -m analyse_video analyse_video/input_videos/video8.mp4 --equipes Bucks Celtics --effectif data/effectifs/mil_bos_2025-26.csv
+```
+
+Give the team with the **lighter jersey first**. Use `--equipes` each time you use `--effectif`, because the program matches the roster by team name. On a 12-thread processor without a GPU, the first run of this 4-second clip took about 5 minutes. The next runs take about 30 seconds, because the program reuses its detections.
+
+### Options
+
+| Option | Effect |
+|---|---|
+| `video` | Path of the video. Default: `analyse_video/input_videos/video9.mp4` |
+| `--equipes TEAM_1 TEAM_2` | Team names, lighter jersey first. The program also uses them to match the roster and the scoreboard |
+| `--effectif FILE.csv` | Roster of the game |
+| `--score POINTS_1 POINTS_2` | Score at the time of the rebound, in the order of `--equipes`. Replaces the score read on screen |
+| `--temps SECONDS` | Seconds left in the game. Replaces the clock read on screen |
+| `--sans-cache` | Runs the detections again instead of reading the cache |
+| `--attribution modele` | Uses two models trained on one Celtics-Bucks game to find the teams and the players. The download command does not include them (`team.pt`, `JoueurEquipe.pt`) |
+
+For example, to set the score and the time yourself:
+
+```bash
+python -m analyse_video analyse_video/input_videos/video8.mp4 --equipes Bucks Celtics --score 7 4 --temps 2711
+```
+
+## Results
+
+### In the terminal
+
+The program prints its progress, then one block per rebound and a summary. Here is an extract for `video8.mp4`:
+
+```text
+Rebond 1 sur 1 : rebond défensif de Hugo González #28 (Celtics)
+---------------------------------------------------------------
+  Valeur                  : 1.138
+  Ballon pris             : image 141 (2.4 s)
+  Possession confirmée    : image 153 (2.6 s)
+  Suivi du rebondeur      : n° 1 (numéro affiché sous le joueur dans la vidéo)
+  Période et chrono       : période 1, 9:11
+  Score                   : Bucks 7 - Celtics 4
+  Lecture du score        : affiché 4 - 7, convention, 1 images d'accord sur 5
+  Distance au panier      : 1.2 m
+  Adversaires proches     : 0 à moins de 1 m, 1 entre 1 et 2 m
+  Rebond contesté         : main près du ballon : 10 (compte comme à moins de 1 m)
+  Joueurs placés          : 6
+  Images de référence     : 135 à 147 (repères du terrain fiables)
+```
+
+In English: Hugo González took a defensive rebound for the Celtics, 1.2 m from the basket, worth 1.138. The catch is at frame 141 (`Ballon pris`). One opponent stood between 1 and 2 m away with a hand near the ball, so the program counts this player as a close opponent (`Rebond contesté`).
+
+A table follows with the jersey numbers read around the rebound:
+
+```text
+  Suivi  Maillot  Joueur             Équipe
+  -----  -------  -----------------  ---------------  ---------
+  1      #28      Hugo González      Celtics          rebondeur
+  4      #2       (pas reconnu)      Bucks
+  6      #55      Baylor Scheierman  Celtics
+```
+
+`Suivi` is the tracking ID, a number the program gives to a player to follow them from frame to frame. It appears under the player in the annotated video and has no link with the jersey number.
+
+### Files
+
+The program writes its results in `analyse_video/output_videos/<video name>/`:
+
+```text
+analyse_video/output_videos/video8/
+├── output_video.avi
+├── valeurs_rebonds.csv
+├── shot_frames/
+│   └── shot_frame_0018.jpg
+└── rebound_frames/
+    ├── rebound_frame_0153.jpg
+    └── vue_terrain_0153.png
+```
+
+- `output_video.avi`: the video with the players, tracking IDs, referees (`ARB`), ball, basket and court points drawn on it, plus a rebound counter per team. If your player cannot open it (QuickTime on macOS, for example), use [VLC](https://www.videolan.org/vlc/).
+- `shot_frame_<frame>.jpg`: the frame where each shot starts.
+- `rebound_frame_<frame>.jpg`: the frame where the program confirms the rebound.
+- `vue_terrain_<frame>.png`: a top view of the half court at the catch. The rebounder's team is in blue, the opponents in red. Two circles mark 1 m and 2 m around the rebounder. The label `(conteste)` marks an opponent with a hand near the ball.
+- `valeurs_rebonds.csv`: one row per rebound. If the program finds no rebound, it does not create this file.
+
+The CSV has 46 columns. Here are some of them for the same rebound:
+
+```csv
+Frame_Rebond,Frame_Prise,Equipe,Nom_Rebondeur,Nb_Adversaires_1M,Nb_Adversaires_2M,Diff_Score,Temps_Restant,Rebond_Offensif,Valeur_Rebond
+153,141,Celtics,Hugo González,1,0,-3,2711,0,1.138
+```
+
+The other columns contain the tracking ID, the distance to the basket, the source of the score and time, the jersey numbers, and the height and rebounds of each close opponent. `Nb_Adversaires_1M` includes the opponents listed in `Contestataires`, even if they stand up to 2 m away.
+
+The program keeps its detections for the next run in `analyse_video/stubs/`.
+
+## How the program finds and rates a rebound
+
+### 1. Follow the players, the ball and the basket
+
+Detection models find the players, the referees, the ball, the basket and up to 33 reference points on the court in the video frames. The program then links the detections between frames. For the ball, it keeps the most plausible path, because the model can mistake a head or a knee for a ball.
+
+It splits the players into two teams by jersey color. Team 1 has the lighter jersey. If it sees several baskets, it uses the one closest to the ball. Without a basket in the whole video, it prints a warning and finds no shot.
+
+### 2. Decide who has the ball
+
+In each frame, a player is a candidate if more than 80% of the ball is inside their box, the rectangle drawn around the body. If no player meets this condition, the program takes the nearest one within 50 pixels.
+
+The player must stay the candidate for 13/60 of a second, or about 0.22 s: 13 frames at 60 frames per second, 7 at 30. The program then confirms the possession. It counts the catch at the first of these frames.
+
+A shot can pass above a player and look like a possession. The program cancels a possession of up to 1 s if the ball follows the curve of a free fall from 0.1 s before it to 0.1 s after it.
+
+### 3. Detect a missed shot
+
+The program widens the box of the basket by 25% of its width plus one ball diameter on each side. We call this the basket area.
+
+1. The ball leaves a player, or is in the air when the video starts.
+2. Within 3 s, the ball rises above the middle of the basket area and enters it. If a player gets the ball first, it is not a shot.
+3. The program then waits up to 1.5 s for the ball to leave the area. The shot is made if the ball leaves through the bottom, within 30% of the basket width from its center.
+4. The shot is missed if the ball leaves another way, or if a player gets it inside the area.
+
+If the ball stays in the area for more than 1.5 s, or if the program loses it, it ignores the action.
+
+The shooter is the last player who had the ball. There is one exception: if an opponent held it for less than 0.25 s before the shot, the program treats that opponent as a defender and looks for the previous player, up to 1.5 s earlier.
+
+### 4. Assign the rebound
+
+The rebounder is the first player with a confirmed possession after the missed shot, up to 5 s after the ball leaves the basket area.
+
+The jersey color gives the rebounder's team. With a roster, the program corrects the team if it reads a two-digit number that only one of the two teams has. The rebound is offensive if the rebounder and the shooter are on the same team, and defensive if they are not. If the program does not know the shooter's team, it leaves the type unknown and rates the rebound as defensive.
+
+To find the name, the program reads jersey numbers up to 1.5 s before and after the catch, on one frame out of three. It keeps a number if it gets at least 2 readings and 60% of the total for that player, then looks it up in the roster.
+
+### 5. Place the players on the court
+
+The program converts pixels to meters with the court reference points. It needs at least 6 points that agree, in a frame up to 3 s from the catch, and follows the camera movement between that frame and the catch.
+
+It places each player by the feet. A pose model, which finds the joints of the body, locates the ankles. If they are hidden, the program estimates the ground position from the shoulders or the box. For a player in the air, it uses the takeoff and landing points.
+
+An opponent between 1 and 2 m from the rebounder counts as within 1 m if one of their wrists is within about 1 m of the ball. The program must see this in at least 2 of the frames it checks, up to 0.1 s before and after the catch.
+
+### 6. Compute the value
+
+The value starts at 1. The program adds or subtracts these amounts, then limits the result to the range 0.7 to 1.3:
+
+| Situation | Effect |
+|---|---|
+| Opponent within 1 m | +0.12 each |
+| Opponent between 1 and 2 m | +0.04 each |
+| Offensive rebound | +0.07 |
+| Close opponent taller than the rebounder | +0.002 per cm within 1 m, +0.001 between 1 and 2 m |
+| Close opponent with a better rebound average | +0.015 per rebound within 1 m, +0.008 between 1 and 2 m |
+| No opponent within 2 m | -0.20 |
+| Close opponent shorter than the rebounder | -0.0015 per cm |
+| Close opponent with a lower rebound average | -0.02 per rebound |
+| Rebound more than 4 m from the basket | -0.015 per extra meter |
+| Fewer opponents than teammates within 3 m, rebounder included | up to -0.03 |
+| Last minute, score within 6 points | +0.02 to +0.18, depending on the score, the time and the type of rebound |
+
+The value cannot go below 1 if an opponent is within 1 m, or in the last minute of a close game.
+
+The program reads the score and the clock on the TV scoreboard, on 5 frames up to 1 s before and after the catch. If it finds no team name next to the scores, it assumes that the second score belongs to the team in the light jersey. If it cannot read the score, it uses a tied game. If it cannot read the clock, it uses 720 s left.
+
+### Known limitations
+
+We tuned the thresholds on five clips, so expect errors on other videos.
+
+- **Missed rebounds.** The image has no depth, and a ball that passes behind the net can look like a made shot. In our clip `rebond_1.mp4`, the program sees a made shot and finds no rebound. It also ignores a shot that does not reach the basket area.
+- **Overlapping players.** The program can give the ball to the wrong player, or count one player twice. In `rebond_2.mp4`, a Pistons player appears in both teams.
+- **Unread jersey numbers.** Numbers can be hidden or misread. In `rebond_2.mp4`, the program reads 14 for JaVale McGee, who wears 34, so the name is missing. It gives players it cannot name the average height and rebounds.
+- **Similar jerseys.** If the two colors are close, the program prints a warning and the teams can be wrong.
+- **Approximate positions.** Hidden feet, or a jump cut by the edge of the clip, make a position less accurate. The program does not place players outside the image. Check the top view when the 1 m or 2 m limit matters.
+- **Fixed distance.** The 50-pixel limit for the possession does not change with the resolution or the zoom.
+- **Roster.** NBA.com gives one roster per team and season, so a player who left during the season can be missing. Add the player to the CSV by hand.
+
+## Tools and data
+
+| Tool | What it does | Use in TrueStats |
+|---|---|---|
+| [basketball_analysis](https://github.com/ROBERT-ADDO-ASANTE-DARKO/basketball_analysis) | Open-source project that analyzes basketball videos | We use three of its models (players, referees and ball; court points; jersey numbers) and its method to read jersey numbers |
+| [NBA.com](https://www.nba.com), through [`nba_api`](https://github.com/swar/nba_api) | Official NBA statistics, without an API key | Team rosters: names, numbers, heights and rebounds per game |
+| [Ultralytics YOLO](https://github.com/ultralytics/ultralytics) | Runs detection and pose models | Runs the models above, our basket model and the pose model |
+| [supervision](https://github.com/roboflow/supervision) | Tools for video detection, with the ByteTrack tracker | Follows players and referees from frame to frame |
+| [PARSeq](https://github.com/baudm/parseq) | Reads text in small images | Reads the digits on the jerseys. It downloads about 90 MB on first use |
+| [RapidOCR](https://github.com/RapidAI/RapidOCR) | Reads text in images | Reads the score and the clock |
+| [OpenCV](https://opencv.org) | Image and video processing | Reads and writes videos, follows the camera, converts pixels to meters, draws the results |
+
+NumPy handles the calculations and pandas the CSV files.
+
+## The virtual court
+
+The virtual court rates a rebound without a video. If you installed the video analysis, you have the packages it needs. Otherwise, create a virtual environment as above and run `pip install -r requirements.txt`. Then start it:
 
 ```bash
 python -m terrain_virtuel
 ```
 
-1. Choose both teams, the score and the remaining time (empty fields get random values).
-2. Drag players on the court; click a player then a name in the right panel to substitute.
-3. Select the rebounder, tick **Rebond Offensif** if needed, then click **Valider**.
+Its first window uses tkinter. The Python installers for Windows and macOS from python.org include it. With Homebrew, run `brew install python-tk@3.13`. On Debian or Ubuntu, run `sudo apt install python3-tk`.
 
-The rebound value is printed in the terminal and the situation is appended to `output/donnees_rebonds.xlsx`.
+Choose the teams, the score and the time, then drag the players on the court. Click the rebounder, tick `Rebond Offensif` for an offensive rebound, and click `Valider`. The program prints the value and adds a row to `output/donnees_rebonds.xlsx`.
 
-### Video analysis
+## Code layout
 
-Put the YOLO weights in `analyse_video/models/` (see [its README](analyse_video/models/README.md)) and a video in `analyse_video/input_videos/`, then:
-
-```bash
-python -m analyse_video                         # analyse_video/input_videos/video9.mp4
-python -m analyse_video path/to/video.mp4 --sans-cache
-python -m analyse_video path/to/video.mp4 --equipes Bucks Celtics   # names: lighter jersey first
-python -m analyse_video --equipes Bucks Celtics --score 69 90 --temps 476   # game context given by hand
+```text
+analyse_video/      Video analysis
+terrain_virtuel/    Virtual court and rebound value formula
+data/               Players and rosters (CSV)
+entrainement/       Scripts that train our own models
+experimentations/   Early prototypes
+tests/              Automated tests
 ```
 
-The score and the time left only feed the rebound value (clutch bonus). By default they are **read on the broadcast scoreboard** at the moment of each rebound (see below). `--score` (team 1 then team 2) and `--temps` (seconds left in the game) override that reading. If the scoreboard cannot be read, the game is considered tied and not in its last minute.
-
-Any video can be given as input. Each video gets its own folders:
-- `analyse_video/output_videos/<video name>/`: the annotated video (same frame rate as the source), the shot and rebound frames, `valeurs_rebonds.csv` (one row per rebound, same columns as the virtual court export) and, in `rebound_frames/`, a top view of each rebound (`vue_terrain_<frame>.png`);
-- `analyse_video/stubs/<video name>_<file size>/`: cached player/ball tracks and team assignments, reused on the next run of the same video. Use `--sans-cache` to recompute them.
-
-Players are split into two teams by **jersey color**, computed again for every video. A color is never tied to a team for good, so two different teams wearing red in two different games are not a problem. Team 1 is the team with the lighter jersey; `--equipes` gives the teams their names. The previous models trained on the Celtics vs Bucks game remain available with `--attribution modele`.
-
-The basket position is detected on every frame (the camera can move). When several baskets are visible, the one closest to the ball is used. If no basket is detected in the whole video, shots and rebounds are not detected and a warning is printed.
-
-**Shots and rebounds** (`analyse_video/evenements/tirs.py`):
-1. the ball leaves a player, or is already in the air when the video starts;
-2. without anyone catching it, the ball goes higher than the basket area, then enters it within 3 s. A pass is caught before, or does not go up;
-3. the shot is made if the ball leaves the basket area through the bottom, in its middle (through the rim). Otherwise it is missed;
-4. the rebound is the first player to gain possession after a missed shot, within 5 s. It is offensive if the rebounder is on the shooter's team, defensive otherwise.
-
-The basket area is the detected basket box, widened by a margin proportional to its size plus one ball diameter. Durations are in seconds and converted with the video frame rate. On `video9.mp4` the rule finds the actual play: a missed shot by Milwaukee (frame 71) and a defensive rebound by Boston (confirmed at frame 206, caught at frame 194), rated 1.083 (`--equipes Bucks Celtics`; the scoreboard reads 4th quarter, 7:53, Celtics 90 - Bucks 69).
-
-#### Current limitations on arbitrary videos
-
-- **Similar jerseys**: if both teams wear similar colors, they cannot be told apart by color; a warning is printed.
-- **Referees** are left out by the player detector, which only keeps the "Player" class. A referee who still got through would be put in the team with the closest jersey color.
-- **Player identity** (needed for height and rebound stats) is not known in color mode: it would require reading jersey numbers. Only `--attribution modele` names players, and only for the Celtics vs Bucks game.
-- **2D view**: a ball passing in front of or behind the rim can be judged wrongly, and an air ball that never gets near the basket is not counted as a shot.
-- **Possession and tracking**: the shooter and the rebounder come from the possession detector. A ball flying close to a defender can be taken as his possession, and when the tracker swaps two players' IDs, the team of that track is wrong for part of the video.
-- **Possession thresholds** (distance 50 px, 13 frames to confirm a possession) are still fixed in pixels and frames. They do not adapt to the resolution, zoom or frame rate of the video.
-- **Memory**: the whole video is loaded in RAM (about 2.7 MB per 720p frame), so long videos should be cut into clips.
-
-The videos, datasets and caches from the original work are still available on the `dev_analyse_vidéo` branch (they were not copied to `main`: ~600 MB).
-
-### Experiments
+To run the tests, install `requirements-video.txt` and use:
 
 ```bash
-python experimentations/version_initiale_terrain.py   # first prototype (sigmoid formula)
-python experimentations/random_forest_rebond.py       # random forest on synthetic data
+python -m pytest
 ```
-
-### Tests
-
-```bash
-pytest
-```
-
-## How the rebound value works
-
-For the selected rebounder, `terrain_virtuel/situation.py` computes:
-- opponents within 1 m, and opponents between 1 m and 2 m (their heights and rebound averages);
-- the opponents / teammates ratio within 3 m;
-- the distance between the rebounder and the basket;
-- the score difference (from the rebounder's team point of view) and the remaining time.
-
-`terrain_virtuel/calcul_rebond.py` then sums **difficulty** terms (close, taller or better opponents) and **ease** terms (nobody around, height or stats advantage, long rebound, numerical superiority), adds a **clutch** bonus for close games in the last minute, and clamps the result to [0.7, 1.3]. Offensive rebounds carry an extra structural difficulty (+0.07) and weigh opponents between 1 m and 2 m more heavily.
-
-### Rebound value from the video
-
-For each detected rebound (`analyse_video/geometrie/`):
-1. the moment the rebounder **catches** the ball is used (possession is only confirmed 13 frames later);
-2. the basket that was shot at is the one whose keypoints are seen during the action; keypoints of the other basket are ignored (the model sometimes mixes up their numbers);
-3. an **anchor** is a frame where at least 6 detected keypoints agree on a homography (image to court, RANSAC). The nearest anchors before and after the catch (within 3 s) are used: their homography is carried to the catch frames by **tracking the camera motion** (optical flow on the background, players and score banner excluded), because the court model often loses its keypoints when the camera zooms or pans during a rebound;
-4. the players' feet (bottom middle of their box) are projected onto the court on each frame within ±0.1 s of the catch; each player keeps his median position;
-5. positions are expressed in the virtual court frame (distance from the baseline of the basket that was shot at), the situation is built with `terrain_virtuel.situation.analyser_situation` and rated with `terrain_virtuel.calcul_rebond.valeur_rebond`.
-
-The 22 keypoints of the court model and their position on the court are listed in `analyse_video/geometrie/terrain.py`.
-
-**Limitations**: players are anonymous (track IDs), so every player gets the average height and rebounding average of `data/joueurs_nba.csv`: height and stats terms are neutral. Players out of the frame are missing. Court keypoints are approximate: on `video9.mp4`, positions are off by up to about 1 m on the far side of the court, which matters for the 1 m and 2 m radii, so check the top view. When the tracker swaps two players' IDs, the team of a player can be wrong, and teammates / opponents with it.
-
-### Score and time from the scoreboard
-
-`analyse_video/tableau/` reads the broadcast scoreboard with RapidOCR (`rapidocr_onnxruntime`, its OCR models ship with the package, nothing is downloaded). It does not depend on the TV channel's layout:
-1. the scoreboard is found by its **period + game clock** (`4TH 7:56`, `4th :05.6`, `Q4 12.2`, `OT 2:00`…); then only that horizontal band is read again;
-2. the two **scores** are the largest numbers on that line. Team records (`40-20`), the shot clock (`:06`, `4.4`) and fractions (`1/5`) are ignored. When a stat banner shows numbers almost as large (`15 OFFENSIVE REBOUNDS 7`), the two numbers on the same side of the clock are kept;
-3. it reads 5 frames within ±1 s of the catch and keeps the most frequent score, so an isolated OCR error does not count. The time left in the game is `(4 - period) × 12 min + clock` (in overtime: the clock);
-4. **which score belongs to which team**: if a name given with `--equipes` matches a team written on the scoreboard (`MIA`, `Heat`, `Miami`…), it is used. Otherwise, US broadcasts list the home team second, and the home team usually wears the light jersey (team 1). This was true on our three broadcasts. If it is not, give `--score`.
-
-`valeurs_rebonds.csv` gives the score and time used for each rebound and where they come from (`Source_Score`, `Source_Temps`). Tested on our 5 videos (3 layouts): the time is read on every frame; a score with a single digit is sometimes missed (the value then uses a tied game), and no wrong score was read.
-
-## Roadmap
-
-1. Identify players (jersey numbers) to use their real height and rebounding stats.
-2. Improve the court keypoint model (more annotated images from our own videos).

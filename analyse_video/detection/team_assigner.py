@@ -39,7 +39,7 @@ class TeamAssigner:
         if player_assignment is not None and len(player_assignment) == len(video_frames):
             return player_assignment
         
-        print("\n🔒 ASSIGNATION DES ÉQUIPES PAR MOYENNE DE CONFIANCE")
+        print("\nASSIGNATION DES ÉQUIPES PAR MOYENNE DE CONFIANCE")
         
         # 1. Récupérer tous les track_ids
         all_tracks = set()
@@ -79,7 +79,7 @@ class TeamAssigner:
         track_team = {}
         track_team_confidence = {}
         
-        print("\n🏆 Détection des équipes par moyenne de confiance:")
+        print("\nDétection des équipes par moyenne de confiance:")
         for tid, teams in track_votes.items():
             best_team = None
             best_avg = 0
@@ -154,16 +154,16 @@ class TeamAssigner:
             
             if team == 1:
                 used_bucks.add(name)
-                print(f"  ✅ Track {tid} -> {name} (Bucks) [conf: {confidence:.3f}] [{len(used_bucks)}/{self.max_players}]")
+                print(f"  Track {tid} -> {name} (Bucks) [conf: {confidence:.3f}] [{len(used_bucks)}/{self.max_players}]")
             else:
                 used_celtics.add(name)
-                print(f"  ✅ Track {tid} -> {name} (Celtics) [conf: {confidence:.3f}] [{len(used_celtics)}/{self.max_players}]")
+                print(f"  Track {tid} -> {name} (Celtics) [conf: {confidence:.3f}] [{len(used_celtics)}/{self.max_players}]")
         
         # 4b. Assignation aléatoire pour les tracks restants (noms non encore utilisés)
         bucks_left = [p for p in self.bucks_players if p not in self.used_names]
         celtics_left = [p for p in self.celtics_players if p not in self.used_names]
         
-        print("\n🎲 Assignation des joueurs restants:")
+        print("\nAssignation des joueurs restants:")
         for tid in all_tracks:
             if tid not in self.player_identity_map and tid in track_team:
                 team = track_team[tid]
@@ -179,13 +179,13 @@ class TeamAssigner:
                     self.player_identity_map[tid] = {"name": name, "team": 1}
                     self.used_names.add(name)
                     used_bucks.add(name)
-                    print(f"  🎲 Track {tid} -> {name} (Bucks) [{len(used_bucks)}/{self.max_players}]")
+                    print(f"  Track {tid} -> {name} (Bucks) [{len(used_bucks)}/{self.max_players}]")
                 elif team == 2 and celtics_left:
                     name = celtics_left.pop(0)
                     self.player_identity_map[tid] = {"name": name, "team": 2}
                     self.used_names.add(name)
                     used_celtics.add(name)
-                    print(f"  🎲 Track {tid} -> {name} (Celtics) [{len(used_celtics)}/{self.max_players}]")
+                    print(f"  Track {tid} -> {name} (Celtics) [{len(used_celtics)}/{self.max_players}]")
         
         # 5. Construire le résultat
         result = []
@@ -201,11 +201,11 @@ class TeamAssigner:
         
         # Résumé final
         print(f"\n{'='*50}")
-        print(f"📊 RÉSULTAT FINAL ({self.max_players} max par équipe):")
-        print(f"  🟡 Milwaukee Bucks: {len(used_bucks)}/{self.max_players}")
+        print(f"RÉSULTAT FINAL ({self.max_players} max par équipe):")
+        print(f"  Milwaukee Bucks: {len(used_bucks)}/{self.max_players}")
         for name in used_bucks:
             print(f"      - {name}")
-        print(f"  🟢 Boston Celtics: {len(used_celtics)}/{self.max_players}")
+        print(f"  Boston Celtics: {len(used_celtics)}/{self.max_players}")
         for name in used_celtics:
             print(f"      - {name}")
         print(f"{'='*50}\n")

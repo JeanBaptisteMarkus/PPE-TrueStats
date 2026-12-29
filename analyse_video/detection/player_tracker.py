@@ -1,53 +1,27 @@
-from ultralytics import YOLO
+"""Suivi des personnes (joueurs ou arbitres) d'une frame à l'autre avec ByteTrack."""
+import warnings
+from collections import Counter
+
+import numpy as np
 import supervision as sv
-from ..utils.stub_utils import read_stub, save_stub
 
-class PlayerTracker:
-    def __init__(self, model_path):
-        self.model = YOLO(model_path)
-        self.tracker = sv.ByteTrack()
 
-    def detect_frames(self, frames):
-        betch_size = 20
-        detections = []
-        for i in range(0, len(frames), betch_size):
-            batch_frames = frames[i:i + betch_size]
-            batch_detections = self.model.predict(batch_frames, conf=0.5)
-            detections+=batch_detections
-        return detections
-    
-    def get_objects_tracks(self, frames, read_from_stub=False, stub_path=None):
+def suivre(boites_par_frame, min_frames=1):
+    """Une entrée par frame : {id du suivi: {"bbox": [x1, y1, x2, y2]}}.
 
-        tracks = read_stub(read_from_stub, stub_path)
-        if tracks is not None:
-            if len(tracks) == len(frames):
-                return tracks
-
-        detections = self.detect_frames(frames)
-        tracks = []
-        for frame_num,detection in enumerate(detections):
-            cls_names = detection.names
-
-            # on remplace la clé et la valeur des names ; par exemple, on a en sortie avec YOLO la liste :
-            # names: {0: 'person', 1: 'bicycle', ...}
-            # qui va devenir :
-            # names: {'person': 0, 'bicycle': 1, ...}
-            cls_names_inv = {v:k for k,v in cls_names.items()} 
-
-            detection_supervision = sv.Detections.from_ultralytics(detection)
-
-            detection_with_tracks = self.tracker.update_with_detections(detection_supervision)
-
-            tracks.append({})
-
-            for frame_detection in detection_with_tracks:
-                bbox = frame_detection[0].tolist()
-                cls_id = frame_detection[3]
-                track_id = frame_detection[4]
-
-                if cls_id == cls_names_inv["Player"]:
-                    tracks[frame_num][track_id] = {"bbox": bbox}
-
-        save_stub(stub_path, tracks)
-
-        return tracks
+    boites_par_frame : un tableau N x 5 (x1, y1, x2, y2, confiance) par frame, d'une seule
+    classe : un joueur ne peut donc pas hériter de l'id d'un arbitre ou du ballon.
+    min_frames : les suivis plus courts sont écartés.
+    """
+    with warnings.catch_warnings():
+        # Avertissement de fin de vie de sv.ByteTrack : la version de supervision est bornée dans requirements-video.txt
+        warnings.simplefilter("ignore", FutureWarning)
+        tracker = sv.ByteTrack()
+    tracks = []
+    for boites in boites_par_frame:
+        boites = np.asarray(boites, dtype=np.float32).reshape(-1, 5)
+        suivies = tracker.update_with_detections(sv.Detections(
+            xyxy=boites[:, :4], confidence=boites[:, 4], class_id=np.zeros(len(boites), dtype=int)))
+        tracks.append({int(i): {"bbox": b.tolist()} for b, i in zip(suivies.xyxy, suivies.tracker_id)})
+    durees = Counter(i for frame in tracks for i in frame)
+    return [{i: info for i, info in frame.items() if durees[i] >= min_frames} for frame in tracks]

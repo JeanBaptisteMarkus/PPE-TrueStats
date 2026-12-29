@@ -74,16 +74,3 @@ def effectif_par_equipe(joueurs, noms_equipes):
         k: {j.numero: j for j in joueurs if meme_equipe(j.equipe, nom)}
         for k, nom in enumerate(noms_equipes, start=1)
     }
-
-
-def identifier(numeros, equipes, effectifs):
-    """{id du suivi: JoueurEffectif} : numéro lu cherché dans l'effectif de l'équipe du joueur.
-
-    numeros : {id: NumeroLu} ; equipes : {id: 1 ou 2}.
-    """
-    identites = {}
-    for i, lu in numeros.items():
-        joueur = effectifs.get(equipes.get(i), {}).get(normaliser_numero(lu.numero))
-        if joueur is not None:
-            identites[i] = joueur
-    return identites

@@ -134,8 +134,9 @@ class EquipesParCouleur:
         return {t: numero_equipe[int(l)] for t, l in zip(ids, labels)}
 
     def get_player_teams_across_frames(self, video_frames, player_tracks, read_from_stub=False, stub_path=None):
+        suivis = [sorted(int(t) for t in frame_tracks) for frame_tracks in player_tracks]
         cache = read_stub(read_from_stub, stub_path)
-        if isinstance(cache, dict) and len(cache.get("assignation", [])) == len(video_frames):
+        if isinstance(cache, dict) and cache.get("suivis") == suivis:  # sinon : les suivis ont changé
             self.couleurs_equipes = cache["couleurs_equipes"]
             self.ecart_couleurs = cache["ecart_couleurs"]
             return cache["assignation"]
@@ -143,7 +144,7 @@ class EquipesParCouleur:
         equipes = self.equipe_par_joueur(self.couleurs_par_joueur(video_frames, player_tracks))
         assignation = [{int(t): equipes[int(t)] for t in frame_tracks if int(t) in equipes}
                        for frame_tracks in player_tracks]
-        save_stub(stub_path, {"assignation": assignation, "couleurs_equipes": self.couleurs_equipes,
+        save_stub(stub_path, {"suivis": suivis, "assignation": assignation, "couleurs_equipes": self.couleurs_equipes,
                               "ecart_couleurs": self.ecart_couleurs})
         return assignation
 

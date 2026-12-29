@@ -18,3 +18,8 @@ def test_possession_apres_nombre_minimal_de_frames():
     possession = d.detect_ball_possession([joueur] * n, [ballon] * n)
     assert possession[: d.min_frames - 1] == [-1] * (d.min_frames - 1)
     assert possession[-1] == 4
+
+
+def test_duree_de_possession_independante_des_images_par_seconde():
+    assert BallAcquisitionDetector(59.94).min_frames == 13
+    assert BallAcquisitionDetector(30).min_frames == 7

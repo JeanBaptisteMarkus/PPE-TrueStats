@@ -8,10 +8,14 @@ Pour chaque rebond :
 3. on cherche, avant et après ce moment, la frame la plus proche où l'homographie est
    fiable (« ancre » : au moins MIN_REPERES_ANCRE repères concordants), puis on la propage
    jusqu'aux frames du rebond en suivant le mouvement de la caméra (voir camera.py) ;
-4. les pieds des joueurs sont projetés sur le terrain ; chaque joueur garde sa position
-   médiane sur toutes les estimations (frames de la fenêtre x ancres) ;
+4. les pieds des joueurs (voir appuis.py) sont projetés sur le terrain ; chaque joueur garde sa position
+   médiane sur toutes les estimations (frames de la fenêtre x ancres) ; un joueur en l'air est
+   ramené au sol, entre son appui et sa réception (voir sauts.py) ;
 5. on se ramène au demi-terrain du panier visé (repère du terrain virtuel), on construit la
-   situation (`analyser_situation`) et on appelle `valeur_rebond`.
+   situation (`analyser_situation`) ;
+6. un adversaire entre 1 et 2 m dont la main est près du ballon conteste le rebond : il compte
+   comme un adversaire au contact (à moins de 1 m), sans être déplacé (voir contestation.py) ;
+7. on appelle `valeur_rebond`.
 
 Un joueur reconnu (numéro de maillot + effectif du match, voir identification/) garde sa
 taille et sa moyenne de rebonds ; les autres reçoivent la moyenne des joueurs NBA du CSV
@@ -28,6 +32,9 @@ from terrain_virtuel.calcul_rebond import valeur_rebond
 from terrain_virtuel.joueurs import Joueur
 from terrain_virtuel.situation import SituationRebond, analyser_situation
 
+from .appuis import points_au_sol
+from .contestation import mains_pres_du_ballon
+from .sauts import DUREE_MAX, prolonger, trouver_saut
 from .terrain import (
     LARGEUR,
     LONGUEUR,
@@ -43,7 +50,10 @@ from .terrain import (
 
 FENETRE_S = 0.1             # demi-fenêtre (s) autour de la prise du ballon pour la médiane des positions
 RECHERCHE_ANCRE_S = 3.0     # distance max (s) entre une frame du rebond et l'ancre dont on part
+POSES_PAR_S = 20            # squelettes calculés par seconde autour de la prise du ballon
 MARGE_HORS_TERRAIN = 1.0    # m : un joueur projeté plus loin hors du terrain est jugé mal placé
+DISTANCE_DOUBLON = 1.0      # m : deux suivis successifs de la même équipe plus proches que ça = même joueur
+PART_DOUBLON = 0.6          # part d'un cadre contenue dans un autre à partir de laquelle il fait double emploi
 TEMPS_RESTANT_DEFAUT = 720  # s : sans --temps, on se place hors fin de match (pas de bonus « clutch »)
 
 
@@ -60,6 +70,7 @@ class ValeurRebond:
     panier_a_droite: Optional[bool] = None
     ancres: list = field(default_factory=list)     # frames d'homographie fiable utilisées
     identites: dict = field(default_factory=dict)  # id du suivi -> joueur reconnu (nom, taille, rebonds)
+    contestataires: set = field(default_factory=set)  # adversaires entre 1 et 2 m, main près du ballon
 
 
 def moyennes_joueurs(fichier_joueurs):
@@ -89,11 +100,12 @@ def ancre(court_keypoints, autorises, depart, pas, limite):
     return None
 
 
-def positions_terrain(frames, player_tracks, court_keypoints, panier_a_droite, fps, camera=None):
+def positions_terrain(frames, player_tracks, court_keypoints, panier_a_droite, fps, camera=None, poses=None):
     """Position médiane (m, terrain complet) de chaque joueur sur `frames`.
 
     Retourne ({id du suivi: (x, y)}, frames d'ancrage utilisées). Sans `camera`, seules les
-    frames de `frames` qui sont elles-mêmes des ancres servent.
+    frames de `frames` qui sont elles-mêmes des ancres servent. Avec `poses` (frame -> squelettes),
+    les pieds viennent du squelette (voir appuis.py) et non du bas du cadre.
     """
     autorises = REPERES_MOITIE[panier_a_droite]
     limite = round(RECHERCHE_ANCRE_S * fps) if camera is not None else 0
@@ -109,7 +121,9 @@ def positions_terrain(frames, player_tracks, court_keypoints, panier_a_droite, f
                 continue
             ancres.add(a)
             ids = list(player_tracks[f])
-            projetes = vers_terrain(H, [pieds(player_tracks[f][i]["bbox"]) for i in ids])
+            cadres = {i: player_tracks[f][i]["bbox"] for i in ids}
+            sols = points_au_sol(cadres, poses(f), H) if poses else {i: pieds(c) for i, c in cadres.items()}
+            projetes = vers_terrain(H, [sols[i] for i in ids])
             for i, (x, y) in zip(ids, projetes):
                 par_joueur.setdefault(int(i), []).append((x, y))
             if a == f:
@@ -123,6 +137,63 @@ def positions_terrain(frames, player_tracks, court_keypoints, panier_a_droite, f
     return sur_terrain, sorted(ancres)
 
 
+def corriger_sauts(positions, prise, player_tracks, player_assignment, court_keypoints, panier_a_droite, fps,
+                   camera, poses=None):
+    """Copie de `positions` où les joueurs en l'air à la frame `prise` sont ramenés au sol.
+
+    Avec `poses`, l'appui et la réception sont placés d'après le squelette : à ces instants, les
+    joueurs se touchent souvent et le cadre du sauteur englobe les pieds d'un autre.
+    """
+    autorises, limite = REPERES_MOITIE[panier_a_droite], round(RECHERCHE_ANCRE_S * fps)
+
+    def homographie_de(f):
+        trouvees = [t for t in (ancre(court_keypoints, autorises, f, pas, limite) for pas in (-1, 1)) if t]
+        if not trouvees:
+            return None
+        a, H = min(trouvees, key=lambda t: abs(t[0] - f))
+        return H if a == f else camera.propager(H, a, f)
+
+    H_prise = homographie_de(prise)
+    if H_prise is None:
+        return positions
+    vers_prise = np.linalg.inv(H_prise)
+    demi = round(DUREE_MAX * fps)
+    points, equipes = {}, {}
+
+    def appui(suite, f):
+        """Position (m) du joueur au sol à la frame `f` de sa `suite`, d'après les squelettes."""
+        _, x, y, tete = next(p for p in suite if p[0] == f)
+        i = min((j for j in points if any(p[0] == f for p in points[j])),
+                key=lambda j: min(np.abs(np.subtract(p[1:], (x, y, tete))).max() for p in points[j] if p[0] == f))
+        H = homographie_de(f)
+        sols = points_au_sol({j: c["bbox"] for j, c in player_tracks[f].items()}, poses(f), H)
+        return vers_terrain(H, [sols[i]])[0]
+
+    for f in range(max(0, prise - demi), min(len(player_tracks), prise + demi + 1)):
+        ids = list(player_tracks[f])
+        H = homographie_de(f) if ids else None
+        if H is None:
+            continue
+        # Pieds vus depuis la caméra de la frame `prise` : seul le joueur bouge, plus la caméra
+        cadres = [player_tracks[f][i]["bbox"] for i in ids]
+        for i, cadre, (x, y) in zip(ids, cadres, vers_terrain(vers_prise @ H, [pieds(c) for c in cadres])):
+            points.setdefault(i, []).append((f, x, y, y - (cadre[3] - cadre[1])))
+            equipes[i] = player_assignment[f].get(i)
+    corrigees = dict(positions)
+    for i in positions:
+        suite = prolonger(points.get(i, []), [points[j] for j in points if j != i and equipes[j] == equipes.get(i)], fps)
+        saut = trouver_saut(suite, prise, max(1, round(FENETRE_S * fps)), fps)
+        if saut is None:
+            continue
+        sol, depart, arrivee = saut
+        if poses is None:
+            corrigees[i] = tuple(vers_terrain(H_prise, [sol])[0])
+        else:
+            part = np.clip((prise - depart) / (arrivee - depart), 0, 1)
+            corrigees[i] = tuple((1 - part) * appui(suite, depart) + part * appui(suite, arrivee))
+    return corrigees
+
+
 def frame_prise(rebond, decalage_possession):
     """Frame où le rebondeur prend le ballon (la possession est confirmée `decalage_possession` frames après)."""
     return max(0, rebond.frame - decalage_possession)
@@ -134,8 +205,44 @@ def equipe_majoritaire(frames, player_assignment, joueur):
     return Counter(equipes).most_common(1)[0][0] if equipes else None
 
 
+def part_contenue(a, b):
+    """Part du cadre `a` recouverte par le cadre `b`."""
+    largeur, hauteur = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    return max(0, largeur) * max(0, hauteur) / ((a[2] - a[0]) * (a[3] - a[1]))
+
+
+def doublons(positions, equipes, player_tracks, frames, prioritaires=()):
+    """Suivis à ignorer : un joueur dont le numéro de suivi change pendant `frames` y est placé deux fois.
+
+    Deux suivis de la même équipe, au même endroit et jamais visibles ensemble sont le même joueur.
+    De même pour un cadre bref (moins de la moitié des frames) contenu dans celui d'un coéquipier :
+    le modèle a entouré deux fois le même joueur.
+    On garde un suivi de `prioritaires` (rebondeur, joueurs reconnus), sinon le plus présent.
+    """
+    presence = {i: {f for f in frames if i in player_tracks[f]} for i in positions}
+    rang = {i: k for k, i in enumerate(prioritaires)}
+
+    def distincts(i, k):
+        communes = presence[i] & presence[k]
+        if not communes:
+            return False
+        return len(presence[i]) >= len(frames) / 2 or any(
+            part_contenue(player_tracks[f][i]["bbox"], player_tracks[f][k]["bbox"]) < PART_DOUBLON for f in communes)
+
+    ordre = sorted(positions, key=lambda i: (rang.get(i, len(rang)), -len(presence[i]), i))
+    gardes, ignores = [], set()
+    for i in ordre:
+        if any(equipes[i] == equipes[k] and not distincts(i, k)
+               and np.hypot(*np.subtract(positions[i], positions[k])) <= DISTANCE_DOUBLON for k in gardes):
+            ignores.add(i)
+        else:
+            gardes.append(i)
+    return ignores
+
+
 def evaluer_rebond(rebond, player_tracks, court_keypoints, player_assignment, fps, decalage_possession,
-                   taille_moyenne, rebonds_moyens, score=None, temps_restant=None, camera=None, profil=None):
+                   taille_moyenne, rebonds_moyens, score=None, temps_restant=None, camera=None, profil=None,
+                   equipes_lues=None, poses=None, ball_positions=None):
     """Valeur du rebond `rebond` (voir le docstring du module).
 
     - decalage_possession : frames entre la prise du ballon et la possession confirmée ;
@@ -144,7 +251,11 @@ def evaluer_rebond(rebond, player_tracks, court_keypoints, player_assignment, fp
     - camera : SuiviCamera pour propager l'homographie quand les repères manquent (conseillé) ;
     - profil : fonction (id du suivi, équipe) -> joueur reconnu (attributs nom, prenom, taille,
       rebonds ; taille / rebonds à None si inconnus) ou None. Sans elle, ou pour un joueur non
-      reconnu, taille et rebonds sont les moyennes NBA.
+      reconnu, taille et rebonds sont les moyennes NBA ;
+    - equipes_lues : {id du suivi: équipe} sûres (numéro de maillot), prioritaires sur la couleur ;
+    - poses : fonction frame -> squelettes (PoseJoueurs), pour placer les pieds précisément (conseillé) ;
+    - ball_positions : centre du ballon par frame ; avec `poses`, un adversaire entre 1 et 2 m dont la
+      main est près du ballon compte comme au contact.
     """
     n = len(player_tracks)
     prise = frame_prise(rebond, decalage_possession)
@@ -171,13 +282,23 @@ def evaluer_rebond(rebond, player_tracks, court_keypoints, player_assignment, fp
         resultat.remarque = (f"aucune frame avec {MIN_REPERES_ANCRE} repères du terrain concordants "
                              f"à moins de {RECHERCHE_ANCRE_S:g} s du rebond")
         return resultat
+    pas = max(1, round(fps / POSES_PAR_S))
+    frames_poses = [f for f in frames if (f - prise) % pas == 0]
+    if poses is not None:
+        precises, _ = positions_terrain(frames_poses, player_tracks, court_keypoints,
+                                        resultat.panier_a_droite, fps, camera, poses)
+        positions.update(precises)
     if rebond.joueur not in positions:
         resultat.remarque = "rebondeur non placé sur le terrain"
         return resultat
 
+    if camera is not None:
+        positions = corriger_sauts(positions, prise, player_tracks, player_assignment, court_keypoints,
+                                   resultat.panier_a_droite, fps, camera, poses)
     joueurs = {}
     for i, (x, y) in positions.items():
-        equipe = rebond.equipe if i == rebond.joueur else equipe_majoritaire(frames, player_assignment, i)
+        equipe = rebond.equipe if i == rebond.joueur else (
+            (equipes_lues or {}).get(i) or equipe_majoritaire(frames, player_assignment, i))
         if equipe not in (1, 2):
             continue  # joueur sans équipe (arbitre passé au travers, suivi trop court...)
         reconnu = profil(i, equipe) if profil is not None else None
@@ -193,6 +314,11 @@ def evaluer_rebond(rebond, player_tracks, court_keypoints, player_assignment, fp
         resultat.positions[i] = tuple(j.position)
         resultat.equipes[i] = equipe
 
+    prioritaires = [rebond.joueur] + sorted(set(resultat.identites) - {rebond.joueur})
+    for i in doublons(resultat.positions, resultat.equipes, player_tracks, frames, prioritaires):
+        for table in (joueurs, resultat.positions, resultat.equipes, resultat.identites):
+            table.pop(i, None)
+
     rebondeur = joueurs[rebond.joueur]
     coequipiers = [j for j in joueurs.values() if j.equipe == rebond.equipe]
     adversaires = [j for j in joueurs.values() if j.equipe != rebond.equipe]
@@ -204,5 +330,12 @@ def evaluer_rebond(rebond, player_tracks, court_keypoints, player_assignment, fp
 
     resultat.situation = analyser_situation(rebondeur, coequipiers, adversaires, points_equipe, points_adverses,
                                             temps, offensif=bool(rebond.offensif))
+    if poses is not None and ball_positions is not None:
+        s = resultat.situation
+        proches = {i for i, j in joueurs.items() if any(j is a for a in s.adversaires_2m)}
+        resultat.contestataires = mains_pres_du_ballon(proches, frames_poses, player_tracks, poses, ball_positions)
+        au_contact = [joueurs[i] for i in sorted(resultat.contestataires)]
+        s.adversaires_1m = s.adversaires_1m + au_contact
+        s.adversaires_2m = [a for a in s.adversaires_2m if not any(a is j for j in au_contact)]
     resultat.valeur = valeur_rebond(resultat.situation)
     return resultat

@@ -13,7 +13,7 @@ from terrain_virtuel.situation import analyser_situation  # noqa: E402
 
 # Caméra fictive : terrain (m) -> image (px), avec de la perspective
 TERRAIN_VERS_IMAGE = np.array([[40.0, 8.0, 100.0], [0.0, 25.0, 200.0], [0.0, 0.01, 1.0]])
-REPERES_DROITE = [6, 7, 8, 9, 10, 11, 12, 13, 2, 5]
+REPERES_DROITE = [27, 28, 29, 21, 23, 30, 31, 32, 18, 20]
 
 
 def en_image(x, y):
@@ -38,13 +38,21 @@ def test_homographie_retrouve_les_positions():
 
 
 def test_ransac_ecarte_un_repere_mal_place():
-    H, gardes = homographie(reperes(REPERES_DROITE, decalages={9: (80, -60)}))
-    assert 9 not in gardes
+    H, gardes = homographie(reperes(REPERES_DROITE, decalages={21: (80, -60)}))
+    assert 21 not in gardes
     assert vers_terrain(H, [en_image(25.0, 4.0)])[0] == pytest.approx((25.0, 4.0), abs=1e-2)
 
 
+def test_reperes_symetriques_et_paniers_exclus():
+    assert len(REPERES_TERRAIN) == 31 and not {6, 26} & set(REPERES_TERRAIN)  # paniers : pas au sol
+    assert REPERES_TERRAIN[10] == (5.79, LARGEUR / 2) and REPERES_TERRAIN[22] == (LONGUEUR - 5.79, LARGEUR / 2)
+    for gauche, droite in ((0, 27), (5, 32), (7, 24), (12, 18), (13, 19)):
+        (xg, yg), (xd, yd) = REPERES_TERRAIN[gauche], REPERES_TERRAIN[droite]
+        assert (xg, yg) == pytest.approx((LONGUEUR - xd, yd))
+
+
 def test_moins_de_quatre_reperes():
-    assert homographie(reperes([6, 7, 8]))[0] is None
+    assert homographie(reperes([27, 28, 29]))[0] is None
 
 
 def test_panier_de_droite_ramene_au_repere_du_terrain_virtuel():
@@ -106,7 +114,7 @@ def test_equipe_du_rebondeur_inconnue():
 def test_reperes_de_l_autre_panier_ignores():
     """Le modèle donne parfois des numéros du panier de gauche sur une scène du panier de droite."""
     places, _, tracks, assignation, kps = scene_video()
-    faux = [{"indice": i, "x": 300.0 + 37 * i, "y": 250.0 + 11 * i} for i in (14, 15, 16, 17, 18)]
+    faux = [{"indice": i, "x": 300.0 + 37 * i, "y": 250.0 + 11 * i} for i in (0, 1, 2, 9, 11)]
     kps = [k + faux for k in kps]
     rebond = Rebond(frame=20, joueur=1, equipe=1, offensif=False, tir=None)
     r = evaluer_rebond(rebond, tracks, kps, assignation, 30, 12, 200, 5.0)
@@ -161,3 +169,48 @@ def test_joueur_reconnu_garde_sa_taille_et_ses_rebonds():
     assert (adv["suivi_2"].taille, adv["suivi_2"].stat_rebond) == (193, 4.4)
     sans_profil = evaluer_rebond(rebond, tracks, kps, assignation, 30, 12, 200, 5.0)
     assert r.valeur != sans_profil.valeur  # taille et stats réelles changent la valeur
+
+
+def test_joueur_dont_le_suivi_change_compte_une_fois():
+    _, _, tracks, assignation, kps = scene_video()
+    for f in range(8, len(tracks)):  # l'adversaire 2 devient le suivi 12 pendant la prise du ballon
+        tracks[f][12] = tracks[f].pop(2)
+        assignation[f][12] = assignation[f].pop(2)
+    rebond = Rebond(frame=20, joueur=1, equipe=1, offensif=False, tir=None)
+    r = evaluer_rebond(rebond, tracks, kps, assignation, 30, 12, 200, 5.0)
+    assert len(r.positions) == 4 and len(r.situation.adversaires_1m) == 1
+
+
+def test_deux_joueurs_proches_visibles_ensemble_restent_deux():
+    _, _, tracks, assignation, kps = scene_video()
+    for frame, equipes in zip(tracks, assignation):
+        x1, y1, x2, y2 = frame[2]["bbox"]
+        frame[12], equipes[12] = {"bbox": [x1 + 2, y1, x2 + 2, y2]}, 2
+    rebond = Rebond(frame=20, joueur=1, equipe=1, offensif=False, tir=None)
+    r = evaluer_rebond(rebond, tracks, kps, assignation, 30, 12, 200, 5.0)
+    assert len(r.positions) == 5
+
+
+def test_equipe_lue_sur_le_maillot_prioritaire_sur_la_couleur():
+    _, _, tracks, assignation, kps = scene_video()
+    rebond = Rebond(frame=20, joueur=1, equipe=1, offensif=False, tir=None)
+    r = evaluer_rebond(rebond, tracks, kps, assignation, 30, 12, 200, 5.0, equipes_lues={2: 1, 3: None})
+    assert r.equipes == {1: 1, 2: 1, 3: 2, 4: 1} and r.situation.adversaires_1m == []
+
+
+def test_rebondeur_qui_saute_garde_ses_adversaires_proches():
+    """Saut d'un quart de sa taille au moment de la prise : sans correction, il serait placé trop loin."""
+    fps, prise, nb = 30, 30, 61
+    decor = cv2.GaussianBlur((np.random.default_rng(0).random((900, 1500)) * 255).astype(np.uint8), (5, 5), 0)
+    frames = [cv2.cvtColor(decor, cv2.COLOR_GRAY2BGR)] * nb
+    places, _, tracks, assignation, kps = scene_video(nb)
+    for f, frame in enumerate(tracks):
+        saut = 30 * max(0.0, 1 - ((f - prise) / 9) ** 2)
+        x1, y1, x2, y2 = frame[1]["bbox"]
+        frame[1] = {"bbox": [x1, y1 - saut, x2, y2 - saut]}
+    rebond = Rebond(frame=prise + 5, joueur=1, equipe=1, offensif=False, tir=None)
+    sans = evaluer_rebond(rebond, tracks, kps, assignation, fps, 5, 200, 5.0)
+    avec = evaluer_rebond(rebond, tracks, kps, assignation, fps, 5, 200, 5.0, camera=SuiviCamera(frames, tracks))
+    assert avec.positions[1] == pytest.approx(vers_demi_terrain(*places[1], True), abs=0.1)
+    assert [a.id for a in avec.situation.adversaires_1m] == ["suivi_2"]
+    assert np.hypot(*np.subtract(sans.positions[1], avec.positions[1])) > 0.5

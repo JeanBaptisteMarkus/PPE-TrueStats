@@ -1,9 +1,13 @@
+import math
+
 from ..utils.bbox_utils import measure_distance, get_center_of_bbox
 
+DUREE_POSSESSION_MIN = 13 / 60  # s près du ballon pour confirmer la possession (13 frames à 60 images/s)
+
 class BallAcquisitionDetector:
-    def __init__(self):
+    def __init__(self, fps=60):
         self.possession_threshold = 50 # Distance threshold to consider a player in possession of the ball
-        self.min_frames = 13 # Number of frames to consider for possession
+        self.min_frames = max(1, math.ceil(DUREE_POSSESSION_MIN * fps))  # même durée quelle que soit la vidéo
         self.containment_threshold = 0.8 # overlap threshold to consider ball contained within player's bbox
 
     def get_key_basketball_player_assignment_points(self, player_bbox,ball_center):

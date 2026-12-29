@@ -1,13 +1,15 @@
 """Repères du terrain : un modèle YOLO de pose détecte le terrain et place ses repères.
 
-Le modèle (`models/court_keypoint.pt`, voir entrainement/kaggle/kaggle_reperes_terrain.py)
-a une seule classe, `court`, et 22 repères numérotés (coins, raquette...) : leur numéro est
-toujours le même point du terrain, ce qui permettra de calculer une homographie image -> terrain.
+Le modèle (`court_keypoints.pt` du projet basketball_analysis) a une seule classe, `court`, et
+33 repères numérotés (coins, raquette, ligne à 3 points...) : leur numéro est toujours le même
+point du terrain (voir geometrie/terrain.py), d'où l'homographie image -> terrain.
 """
 from ultralytics import YOLO
 
 from .. import config
 from ..utils.stub_utils import read_stub, save_stub
+
+TAILLE_IMAGE = 960  # taille à laquelle le modèle a été entraîné
 
 
 def reperes_depuis_pose(xy, confiances, seuil):
@@ -37,11 +39,11 @@ class CourtKeypointDetector:
         self.model = YOLO(model_path)
         if self.model.task != "pose":
             raise ValueError(f"{model_path} n'est pas un modèle de pose (tâche « {self.model.task} ») : "
-                             "réentraînez-le avec entrainement/kaggle/kaggle_reperes_terrain.py")
+                             "relancez python -m analyse_video.telecharger_modeles")
 
     def detecter_frame(self, frame, conf_threshold, seuil_repere):
         """Repères du terrain le plus sûr de la frame (liste vide si aucun terrain)."""
-        r = self.model(frame, conf=conf_threshold, verbose=False)[0]
+        r = self.model(frame, conf=conf_threshold, imgsz=TAILLE_IMAGE, verbose=False)[0]
         if r.boxes is None or len(r.boxes) == 0 or r.keypoints is None:
             return []
         meilleur = int(r.boxes.conf.argmax())
@@ -57,7 +59,6 @@ class CourtKeypointDetector:
         """Une liste de repères par frame (voir `reperes_depuis_pose` pour leur format)."""
         court_keypoints = read_stub(read_from_stub, stub_path)
         if court_keypoints is not None and len(court_keypoints) == len(frames):
-            print(f"✓ Repères du terrain chargés depuis le stub : {len(court_keypoints)} frames")
             return court_keypoints
 
         court_keypoints = [self.detecter_frame(frame, conf_threshold, seuil_repere) for frame in frames]

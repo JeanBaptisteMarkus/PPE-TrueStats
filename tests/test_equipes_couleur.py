@@ -4,7 +4,12 @@ import pytest
 
 cv2 = pytest.importorskip("cv2")
 
-from analyse_video.equipes import EquipesParCouleur, couleur_maillot, kmeans_pondere  # noqa: E402
+from analyse_video.equipes import (  # noqa: E402
+    EquipesParCouleur,
+    couleur_maillot,
+    couper_suivis_echanges,
+    kmeans_pondere,
+)
 
 PARQUET = (90, 160, 210)  # BGR, bois clair
 
@@ -83,9 +88,49 @@ def test_cache_reutilise(tmp_path):
     premier = EquipesParCouleur()
     attendu = premier.get_player_teams_across_frames(frames, tracks, stub_path=chemin)
     second = EquipesParCouleur()
-    assert second.get_player_teams_across_frames(frames, [{}] * len(frames), read_from_stub=True,
-                                                 stub_path=chemin) == attendu
+    noires = [np.zeros_like(f) for f in frames]  # images illisibles : le résultat ne peut venir que du cache
+    assert second.get_player_teams_across_frames(noires, tracks, read_from_stub=True, stub_path=chemin) == attendu
     assert second.couleurs_equipes == premier.couleurs_equipes
+
+
+def test_cache_ignore_si_les_suivis_ont_change(tmp_path):
+    frames, tracks = match((235, 235, 235), (40, 120, 30))
+    chemin = str(tmp_path / "equipes.pkl")
+    EquipesParCouleur().get_player_teams_across_frames(frames, tracks, stub_path=chemin)
+    renumerotes = [{i + 100: info for i, info in f.items()} for f in tracks]
+    assignation = EquipesParCouleur().get_player_teams_across_frames(
+        frames, renumerotes, read_from_stub=True, stub_path=chemin)
+    assert set(assignation[0]) == set(renumerotes[0])
+
+
+def scene_echange(croisement=True, n=40):
+    """Un joueur blanc (0) et un vert (10) ; leurs suivis sont échangés à la frame n // 2."""
+    frames, tracks = match((235, 235, 235), (40, 120, 30), n_frames=n)
+    if croisement:  # à la frame de l'échange, un autre joueur est devant eux
+        for f in range(n // 2 - 2, n // 2 + 3):
+            for i in (0, 10):
+                x1, y1, x2, y2 = tracks[f][i]["bbox"]
+                tracks[f][50 + i] = {"bbox": [x1 + 5, y1, x2 + 5, y2]}
+    for joueurs in tracks[n // 2:]:
+        joueurs[0], joueurs[10] = joueurs[10], joueurs[0]
+    return frames, tracks
+
+
+def test_suivi_qui_change_d_equipe_est_coupe():
+    frames, tracks = scene_echange()
+    coupes = couper_suivis_echanges(frames, tracks, fps=30)
+    assert {0, 10} <= set(coupes[0]) and not {0, 10} & set(coupes[-1])
+    assert len(coupes[-1]) == 10 and set(tracks[-1]) >= {0, 10}  # aucun joueur perdu, entrée intacte
+    equipes = EquipesParCouleur().get_player_teams_across_frames(frames, coupes)
+    for i, info in coupes[-1].items():  # les blancs sont en haut de l'image (équipe 1), les verts en bas
+        assert equipes[-1][i] == (1 if info["bbox"][1] < 100 else 2)
+
+
+def test_pas_de_coupure_sans_croisement_ni_sans_echange():
+    frames, tracks = scene_echange(croisement=False)
+    assert couper_suivis_echanges(frames, tracks, fps=30) == tracks
+    frames, tracks = match((235, 235, 235), (40, 120, 30), n_frames=40, bruit=15)
+    assert couper_suivis_echanges(frames, tracks, fps=30) == tracks
 
 
 def test_kmeans_pondere_deterministe():

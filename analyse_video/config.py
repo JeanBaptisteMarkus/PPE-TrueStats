@@ -12,9 +12,14 @@ DOSSIER_STUBS = DOSSIER_ANALYSE / "stubs"  # cache pickle des détections, un so
 
 # --- Modèles YOLO (voir models/README.md) -----------------------------------
 DOSSIER_MODELES = DOSSIER_ANALYSE / "models"
-MODELE_JOUEURS = DOSSIER_MODELES / "player_detector.pt"
-MODELE_BALLON = DOSSIER_MODELES / "ball_detector.pt"
-MODELE_TERRAIN = DOSSIER_MODELES / "court_keypoint.pt"
+# Modèles du projet basketball_analysis (python -m analyse_video.telecharger_modeles)
+DOSSIER_BASKETBALL_ANALYSIS = DOSSIER_MODELES / "basketball_analysis"
+MODELE_OBJETS = DOSSIER_BASKETBALL_ANALYSIS / "model.pt"               # joueurs, arbitres, ballon
+MODELE_TERRAIN = DOSSIER_BASKETBALL_ANALYSIS / "court_keypoints.pt"    # 33 repères du terrain
+MODELE_NUMEROS = DOSSIER_BASKETBALL_ANALYSIS / "jersey_number_detector_sportsmot.pt"
+# Modèle de pose d'Ultralytics (même commande de téléchargement) : pieds des joueurs
+MODELE_POSE = DOSSIER_MODELES / "yolo11m-pose.pt"
+# Modèles du projet
 MODELE_PANIER = DOSSIER_MODELES / "panier.pt"
 MODELE_EQUIPES = DOSSIER_MODELES / "team.pt"
 MODELE_IDENTITE_JOUEURS = DOSSIER_MODELES / "JoueurEquipe.pt"

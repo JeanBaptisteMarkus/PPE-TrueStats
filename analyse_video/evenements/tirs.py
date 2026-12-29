@@ -3,7 +3,8 @@
 Règle, frame par frame (coordonnées image, y vers le bas) :
 
 1. départ : le ballon quitte un joueur (possession -> personne), ou il est déjà
-   en l'air au début de la vidéo (tireur inconnu) ;
+   en l'air au début de la vidéo (tireur inconnu). Un adversaire qui n'a le ballon qu'un
+   instant juste avant est un défenseur au contact : le tireur est le porteur précédent ;
 2. tir : sans que personne ne le récupère, le ballon monte au-dessus du centre
    de la zone du panier, puis entre dans cette zone en moins de DUREE_VOL_MAX.
    Une passe est attrapée avant, ou ne monte pas assez ;
@@ -28,6 +29,8 @@ from typing import Optional
 DUREE_VOL_MAX = 3.0      # s entre le départ du ballon et son arrivée au panier
 DUREE_ISSUE_MAX = 1.5    # s pour que le ballon ressorte de la zone du panier
 DUREE_REBOND_MAX = 5.0   # s entre la sortie du ballon et la récupération
+DUREE_CONTACT_MAX = 0.25  # s : possession plus courte d'un adversaire avant le tir = défenseur au contact
+RECHERCHE_TIREUR = 1.5   # s : recul maximal pour trouver le porteur précédent
 MARGE_ZONE = 0.25        # marge autour du cadre du panier, en largeurs de cadre
 BANDE_CENTRALE = 0.30    # demi-largeur (en largeurs de cadre) de la sortie « dans le cercle »
 
@@ -70,6 +73,8 @@ class DetecteurTirs:
         self.frames_vol = max(1, round(duree_vol_max * fps))
         self.frames_issue = max(1, round(duree_issue_max * fps))
         self.frames_rebond = max(1, round(duree_rebond_max * fps))
+        self.frames_contact = DUREE_CONTACT_MAX * fps
+        self.frames_tireur = round(RECHERCHE_TIREUR * fps)
 
     def detecter(self, ball_positions, possession, paniers, equipes=None):
         """Retourne (tirs, rebonds).
@@ -106,10 +111,27 @@ class DetecteurTirs:
                 return t
         return None
 
+    def _tireur(self, possession, equipes, depart):
+        """(id, équipe) du tireur quand le ballon part à la frame `depart` (None, None si inconnu)."""
+        if depart == 0:
+            return None, None
+        dernier = possession[depart - 1]
+        equipe = equipes[depart - 1].get(dernier)
+        debut = depart - 1
+        while debut > 0 and possession[debut - 1] == dernier:
+            debut -= 1
+        if depart - debut < self.frames_contact:
+            for t in range(debut - 1, max(-1, debut - 1 - self.frames_tireur), -1):
+                if possession[t] != -1:
+                    precedente = equipes[t].get(possession[t])
+                    if None not in (equipe, precedente) and precedente != equipe:
+                        return possession[t], precedente
+                    break
+        return dernier, equipe
+
     def _suivre_tir(self, ball_positions, possession, paniers, equipes, depart):
         n = len(ball_positions)
-        tireur = possession[depart - 1] if depart > 0 else None
-        equipe = equipes[depart - 1].get(tireur) if tireur is not None else None
+        tireur, equipe = self._tireur(possession, equipes, depart)
 
         # 1. le ballon monte au-dessus du centre de la zone, puis y entre, sans être récupéré
         monte = False

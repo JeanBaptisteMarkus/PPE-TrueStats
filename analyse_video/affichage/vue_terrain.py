@@ -1,4 +1,6 @@
 """Vue de dessus du demi-terrain au moment d'un rebond (repère du terrain virtuel)."""
+import unicodedata
+
 import cv2
 import numpy as np
 
@@ -43,11 +45,16 @@ def _fond_terrain():
     return img
 
 
+def sans_accents(texte):
+    """« González » -> « Gonzalez » : les polices d'OpenCV n'ont pas les lettres accentuées."""
+    return unicodedata.normalize("NFKD", texte).encode("ascii", "ignore").decode()
+
+
 def etiquette(resultat, joueur, numeros):
     """« #9 White » (reconnu), « 4 #35 » (numéro lu, absent de l'effectif) ou « 4 » (id du suivi)."""
     reconnu = resultat.identites.get(joueur)
     if reconnu is not None:
-        return f"#{reconnu.numero} {reconnu.nom}"
+        return f"#{reconnu.numero} {sans_accents(reconnu.nom)}"
     lu = numeros.get(joueur) if numeros else None
     return f"{joueur} #{lu.numero}" if lu is not None else str(joueur)
 
@@ -70,7 +77,11 @@ def dessiner_vue_rebond(resultat, noms_equipes, numeros=None):
         if joueur == rebond.joueur:
             cv2.circle(img, _px(x, y), rayon + 4, (0, 0, 0), 2)
         cx, cy = _px(x, y)
-        cv2.putText(img, etiquette(resultat, joueur, numeros), (cx + 12, cy - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+        nom = etiquette(resultat, joueur, numeros)
+        if joueur in resultat.contestataires:  # main près du ballon : compte comme à moins de 1 m
+            cv2.circle(img, (cx, cy), rayon + 4, couleur, 2)
+            nom += " (conteste)"
+        cv2.putText(img, nom, (cx + 12, cy - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
                     couleur, 2)
 
     genre = {True: "offensif", False: "defensif", None: "type inconnu"}[rebond.offensif]

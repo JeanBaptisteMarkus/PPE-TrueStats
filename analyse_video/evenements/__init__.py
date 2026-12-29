@@ -6,3 +6,4 @@ from .ball_acquisition_detector import BallAcquisitionDetector
 from .pass_and_interception_detector import PassAndInterceptionDetector
 from .panier import paniers_par_frame
 from .tirs import DetecteurTirs, Rebond, Tir
+from .vol_libre import retirer_possessions_en_vol

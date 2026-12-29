@@ -1,4 +1,5 @@
 """Annotation des frames vidéo avec OpenCV (joueurs, ballon, terrain, panier, statistiques)."""
+from .arbitres_drawer import ArbitresDrawer
 from .ball_tracks_drawer import BallTracksDrawer
 from .basket_drawer import BasketDrawer
 from .court_keypoint_drawer import CourtKeypointDrawer

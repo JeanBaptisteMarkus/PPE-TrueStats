@@ -6,3 +6,7 @@ opencv-python
 pyyaml          # entrainement/entrainer_identification_joueurs.py
 roboflow        # téléchargement des datasets dans entrainement/notebooks
 rapidocr_onnxruntime  # lecture du tableau de score (modèles OCR inclus, rien à télécharger)
+timm            # les trois suivants : PARSeq, lecture des numéros de maillot
+nltk
+pytorch-lightning
+nba_api         # effectifs des matchs (analyse_video.identification.creer_effectif)

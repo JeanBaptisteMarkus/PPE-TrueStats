@@ -165,3 +165,19 @@ def test_alley_oop_n_est_pas_un_rebond():
     ])
     tirs, rebonds = detecter(positions, possession)
     assert rebonds == []
+
+
+@pytest.mark.parametrize("contact, tireur, offensif", [(5, 7, True), (20, 9, False)])
+def test_defenseur_au_contact_n_est_pas_le_tireur(contact, tireur, offensif):
+    """Le 9 n'a le ballon qu'un instant avant le tir du 7 : il défend. S'il le garde, c'est lui qui tire."""
+    positions, possession = scenario([
+        (7, tenu((300, 350))),
+        (-1, tenu((300, 330), 4)),
+        (9, tenu((300, 320), contact)),
+        (-1, vol((300, 330), CERCLE, 30)),
+        (-1, vol(CERCLE, (700, 320), 20, sommet=60)),
+        (8, tenu((700, 320))),
+    ])
+    tirs, rebonds = detecter(positions, possession)
+    assert [t.tireur for t in tirs] == [tireur]
+    assert [(r.joueur, r.offensif) for r in rebonds] == [(8, offensif)]
